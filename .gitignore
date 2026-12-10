@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+sessions/*
+!sessions/.gitkeep
+data/*.json
+!data/.gitkeep
+data/logs.txt
+data/tmp/*
+!data/tmp/.gitkeep
+backups/*
+!backups/.gitkeep

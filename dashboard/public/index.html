@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ARIES MD — Dashboard</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">♈ ARIES MD</div>
+  <div class="top-actions">
+    <span id="connBadge" class="badge badge-unknown">unknown</span>
+    <button id="logoutBtn" class="btn btn-ghost" type="button" hidden>Logout</button>
+  </div>
+</header>
+
+<main id="app" hidden>
+  <section class="card" id="publicUrlCard">
+    <h2>Public link</h2>
+    <p class="muted">Open the dashboard from anywhere with this link:</p>
+    <p><a id="publicUrlLink" href="#" target="_blank" rel="noopener">—</a></p>
+    <p class="muted small" id="publicUrlText">Detecting public URL…</p>
+  </section>
+
+  <section class="card" id="statusCard">
+    <h2>Status</h2>
+    <dl class="kv" id="statusKv">
+      <div><dt>Bot</dt><dd id="stBot">—</dd></div>
+      <div><dt>Version</dt><dd id="stVersion">—</dd></div>
+      <div><dt>Uptime</dt><dd id="stUptime">—</dd></div>
+      <div><dt>Connection</dt><dd id="stConn">—</dd></div>
+      <div><dt>Plugins</dt><dd id="stPlugins">—</dd></div>
+      <div><dt>Commands</dt><dd id="stCommands">—</dd></div>
+      <div><dt>Toggles on</dt><dd id="stToggles">—</dd></div>
+    </dl>
+    <button id="refreshStatusBtn" class="btn" type="button">Refresh</button>
+  </section>
+
+  <section class="card" id="pairingCard">
+    <h2>Pairing</h2>
+    <p class="muted" id="pairIdentity">Linking as …</p>
+    <p>Status: <strong id="pairStatus">—</strong></p>
+    <div id="pairCodeWrap" hidden>
+      <p class="muted">Enter this code on your phone: WhatsApp → Linked Devices → Link a Device.</p>
+      <p class="pair-code" id="pairCode">—</p>
+    </div>
+    <div id="pairQrWrap" hidden>
+      <p class="muted">Or scan the QR code:</p>
+      <img id="pairQr" alt="Pairing QR code">
+    </div>
+    <p class="error" id="pairError" hidden></p>
+    <p class="muted small">The pairing code is only shown while a pairing is in progress, and only to a logged-in admin. Codes expire — if linking fails, restart the bot for a fresh code.</p>
+    <button id="refreshPairBtn" class="btn" type="button">Refresh pairing</button>
+  </section>
+
+  <section class="card" id="pluginsCard">
+    <h2>Plugins</h2>
+    <div id="pluginList" class="list">Loading…</div>
+    <p class="error" id="pluginErrors" hidden></p>
+  </section>
+
+  <section class="card" id="togglesCard">
+    <h2>Toggles</h2>
+    <div id="toggleList" class="list">Loading…</div>
+    <form id="toggleForm" class="row-form">
+      <input id="toggleName" type="text" placeholder="toggle name (e.g. autovoice)" autocomplete="off">
+      <button class="btn" type="submit">Add / enable</button>
+    </form>
+    <p class="muted small">Toggles persist in data/aries.json. Disabling a plugin toggle here takes effect after a reload.</p>
+  </section>
+
+  <section class="card" id="aiCard">
+    <h2>AI settings</h2>
+    <dl class="kv">
+      <div><dt>Provider</dt><dd id="aiProvider">—</dd></div>
+      <div><dt>Model</dt><dd id="aiModel">—</dd></div>
+      <div><dt>API key</dt><dd id="aiKeySet">—</dd></div>
+      <div><dt>Base URL</dt><dd id="aiBaseSet">—</dd></div>
+    </dl>
+    <p class="muted small">Only whether a key is set is shown here — never the key itself. Set AI_API_KEY in the host environment and restart the bot to change it.</p>
+  </section>
+
+  <section class="card" id="settingsCard">
+    <h2>Status settings</h2>
+    <dl class="kv">
+      <div><dt>Bot name</dt><dd id="setBot">—</dd></div>
+      <div><dt>Prefix</dt><dd id="setPrefix">—</dd></div>
+      <div><dt>Browser identity</dt><dd id="setBrowser">—</dd></div>
+      <div><dt>Max download</dt><dd id="setMaxDl">—</dd></div>
+      <div><dt>EVOLVE check</dt><dd id="setEvolve">—</dd></div>
+    </dl>
+    <p class="muted small">These come from the host environment. Change them where the bot runs and restart.</p>
+  </section>
+
+  <section class="card" id="evolveCard">
+    <h2>ARIES EVOLVE</h2>
+    <p class="muted" id="evolveSummary">Loading…</p>
+    <p class="muted" id="evolveUpdates">Available updates: none reported yet.</p>
+    <h3>Pending proposals</h3>
+    <div id="evolvePending" class="list">—</div>
+    <h3>Approved</h3>
+    <div id="evolveApproved" class="list">—</div>
+    <h3>Rejected</h3>
+    <div id="evolveRejected" class="list">—</div>
+    <h3>History</h3>
+    <div id="evolveHistory" class="list">—</div>
+    <button id="refreshEvolveBtn" class="btn" type="button">Refresh EVOLVE</button>
+  </section>
+
+  <section class="card" id="logsCard">
+    <h2>Logs</h2>
+    <pre id="logPre" class="logs">Loading…</pre>
+    <p class="muted small">Last 100 lines from data/logs.txt. Secrets are redacted before display.</p>
+    <button id="refreshLogsBtn" class="btn" type="button">Refresh logs</button>
+  </section>
+
+  <section class="card" id="diagCard">
+    <h2>Diagnostics</h2>
+    <dl class="kv" id="diagKv">
+      <div><dt>Node</dt><dd id="dgNode">—</dd></div>
+      <div><dt>Platform</dt><dd id="dgPlatform">—</dd></div>
+      <div><dt>Baileys</dt><dd id="dgBaileys">—</dd></div>
+      <div><dt>Express</dt><dd id="dgExpress">—</dd></div>
+      <div><dt>Plugin errors</dt><dd id="dgPluginErrors">—</dd></div>
+    </dl>
+    <button id="refreshDiagBtn" class="btn" type="button">Refresh diagnostics</button>
+  </section>
+
+  <section class="card" id="backupCard">
+    <h2>Backup / Restore</h2>
+    <p class="muted">Export downloads data/aries.json (toggles, plugin state, EVOLVE proposals and history). It never contains session files, pairing codes, passwords or API keys.</p>
+    <a class="btn" id="backupBtn" href="/api/backup" download>Download backup (aries.json)</a>
+    <p class="muted small"><strong>Restore:</strong> stop the bot, replace data/aries.json with the exported file, then restart the bot. Never restore a backup from an untrusted source.</p>
+  </section>
+</main>
+
+<section id="loginView" class="login-wrap" hidden>
+  <form id="loginForm" class="card login-card">
+    <h2>ARIES MD Dashboard</h2>
+    <p class="muted">Sign in with the dashboard password (DASHBOARD_PASS).</p>
+    <label>Password
+      <input id="password" type="password" autocomplete="current-password" required>
+    </label>
+    <p class="error" id="loginError" hidden></p>
+    <button class="btn btn-primary" type="submit">Login</button>
+    <p class="muted small">Public link: <a id="publicUrlLink" href="#" target="_blank" rel="noopener">—</a></p>
+    <p class="muted small" id="publicUrlText">Detecting public URL…</p>
+  </form>
+</section>
+
+<script src="/app.js"></script>
+</body>
+</html>

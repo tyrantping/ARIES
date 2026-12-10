@@ -1,0 +1,24 @@
+{
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.2.0",
+    "axios": "1.22.0",
+    "dotenv": "18.0.10",
+    "express": "4.21.2",
+    "pino": "10.4.0",
+    "qrcode": "1.5.4"
+  },
+  "description": "ARIES MD — a fresh WhatsApp bot built on Baileys",
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "main": "index.js",
+  "name": "aries-md",
+  "scripts": {
+    "dev": "node index.js",
+    "start": "node index.js",
+    "test": "node --test --test-concurrency=1 tests/*.test.js"
+  },
+  "type": "commonjs",
+  "version": "1.0.1"
+}

@@ -1,0 +1,25 @@
+# ARIES MD — Render deployment
+# Set the env vars from .env.example in the Render dashboard
+# (especially DASHBOARD_PASS and OWNER_NUMBER).
+services:
+  - type: web
+    name: aries-md
+    env: node
+    plan: starter
+    buildCommand: npm install
+    startCommand: node index.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 3000
+    # Persistent disk for pairing/session state and bot data.
+    # NOTE: free-tier Render instances do not keep disks reliably across
+    # deploys/restarts — pairing and data/aries.json can be lost. Use a
+    # paid instance with this disk attached, and keep dashboard backups
+    # (Dashboard -> Backup / Restore) of data/aries.json.
+    disk:
+      name: aries-data
+      mountPath: /opt/render/project/src/data
+      sizeGB: 1

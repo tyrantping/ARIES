@@ -1,0 +1,98 @@
+'use strict';
+/**
+ * ARIES MD — .tiktok <url> / .tt
+ * Downloads a TikTok video via yt-dlp (must be installed on the host).
+ * Host allowlist, MAX_DOWNLOAD_MB enforcement, real native media on
+ * success, honest error otherwise. Never returns a fake file.
+ */
+const { execFile } = require('child_process');
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const os = require('os');
+
+const ALLOWED_HOSTS = [
+  'tiktok.com', 'www.tiktok.com', 'm.tiktok.com',
+  'vm.tiktok.com', 'vt.tiktok.com',
+];
+
+function run(cmd, args, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 20 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) reject(err);
+      else resolve({ stdout: String(stdout || ''), stderr: String(stderr || '') });
+    });
+  });
+}
+
+async function hasYtDlp() {
+  try { await run('yt-dlp', ['--version'], 15000); return true; } catch (_) { return false; }
+}
+
+function maxMb(ctx) {
+  const v = Number((ctx.config && ctx.config.MAX_DOWNLOAD_MB) || process.env.MAX_DOWNLOAD_MB || 50);
+  return Number.isFinite(v) && v > 0 ? v : 50;
+}
+
+async function cleanup(dir) {
+  try { await fsp.rm(dir, { recursive: true, force: true }); } catch (_) {}
+}
+
+module.exports = {
+  name: 'tiktok',
+  category: 'download',
+  commands: ['tiktok'],
+  aliases: { tiktok: ['tt'] },
+  description: 'Download a TikTok video. Usage: .tiktok <url>',
+  execute: async (ctx) => {
+    let tmpDir = null;
+    try {
+      const raw = ((ctx.args && ctx.args[0]) || '').trim();
+      if (!raw) { await ctx.reply('❌ Usage: .tiktok <url>\nExample: .tiktok https://www.tiktok.com/@user/video/…'); return; }
+      let url;
+      try { url = new URL(raw); } catch (_) { await ctx.reply('❌ That does not look like a valid URL.'); return; }
+      if (!ALLOWED_HOSTS.includes(url.hostname.toLowerCase())) {
+        await ctx.reply('❌ That link is not a TikTok link. Send a link from tiktok.com.');
+        return;
+      }
+      if (!(await hasYtDlp())) {
+        await ctx.reply('❌ yt-dlp is not installed on this host — install it or set TIKTOK_API_KEY. I cannot download TikTok video without it.');
+        return;
+      }
+      const limit = maxMb(ctx);
+      tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'aries-tt-'));
+      const outTpl = path.join(tmpDir, 'media.%(ext)s');
+      await ctx.reply('⬇️ Downloading from TikTok…');
+      try {
+        await run('yt-dlp', [
+          '--no-playlist', '--no-warnings',
+          '-f', 'best[filesize<' + limit + 'M]/best',
+          '--max-filesize', limit + 'M',
+          '-o', outTpl, url.href,
+        ], 120000);
+      } catch (err) {
+        await ctx.reply('❌ TikTok download failed. The video may be private, removed, or region-blocked. (yt-dlp: ' + String(err.message || err).slice(0, 160) + ')');
+        return;
+      }
+      const files = (await fsp.readdir(tmpDir)).filter((f) => !f.endsWith('.part'));
+      if (!files.length) { await ctx.reply('❌ Nothing was downloaded. The video may be private or unavailable.'); return; }
+      const filePath = path.join(tmpDir, files[0]);
+      const stat = await fsp.stat(filePath);
+      if (stat.size > limit * 1024 * 1024) { await ctx.reply('❌ That video is over the ' + limit + ' MB download limit.'); return; }
+      const ext = path.extname(filePath).toLowerCase();
+      const buffer = await fsp.readFile(filePath);
+      const caption = '🎵 TikTok — ' + url.href;
+      if (['.mp4', '.mov', '.webm', '.mkv'].includes(ext)) {
+        await ctx.sock.sendMessage(ctx.chatId, { video: buffer, mimetype: 'video/mp4', caption });
+      } else if (['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) {
+        await ctx.sock.sendMessage(ctx.chatId, { image: buffer, caption });
+      } else {
+        await ctx.sock.sendMessage(ctx.chatId, { document: buffer, fileName: 'tiktok' + ext, caption });
+      }
+    } catch (err) {
+      try { await ctx.reply('❌ TikTok download failed. Please try again later.'); } catch (_) {}
+    } finally {
+      if (tmpDir) await cleanup(tmpDir);
+    }
+  },
+};
