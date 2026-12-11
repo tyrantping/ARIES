@@ -44,7 +44,7 @@ function fallbackMenuHtml(cfg, prefix) {
     '<title>' + esc(name) + ' — Menu</title></head>' +
     '<body style="margin:0;padding:16px;font-family:sans-serif;background:#fff8e1;color:#222;">' +
     '<h1 style="margin:0 0 4px;">♈ ' + esc(name) + '</h1>' +
-    '<p style="margin:0 0 12px;color:#555;">Version ' + esc(cfg.version || '1.0.6') + ' · Prefix ' + esc(prefix) + '</p>' +
+    '<p style="margin:0 0 12px;color:#555;">Version ' + esc(cfg.version || '1.0.7') + ' · Prefix ' + esc(prefix) + '</p>' +
     cards +
     '<p style="color:#555;">Type ' + esc(prefix) + 'help &lt;command&gt; for details.</p>' +
     '</body></html>';
@@ -83,7 +83,7 @@ module.exports = {
           const categories = typeof menu.buildMenuCategories === 'function'
             ? menu.buildMenuCategories()
             : undefined;
-          html = await lib.buildMenuCard({ botName: cfg.BOT_NAME || 'ARIES MD', version: cfg.version || '1.0.6', prefix, categories });
+          html = await lib.buildMenuCard({ botName: cfg.BOT_NAME || 'ARIES MD', version: cfg.version || '1.0.7', prefix, categories });
         } catch (_) { html = null; }
       }
       if (!html || typeof html !== 'string') html = fallbackMenuHtml(cfg, prefix);

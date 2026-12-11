@@ -20,9 +20,44 @@
  *     message, which sometimes works when WhatsApp still has the
  *     payload.
  *
- * event shape: { chatId, sender, messageId, mediaBuffer?, mimetype?,
- *   mediaType?: 'image'|'video'|'audio', caption? }
+ * Dedupe (1.0.7, RIOT's once(key) reimplemented): the "could not be
+ * recovered" notification is sent AT MOST ONCE per view-once message
+ * id, no matter how many times the owner replies/reacts to it or how
+ * many times Baileys re-delivers the same trigger. Repeat triggers
+ * only log. The outcome of each id is recorded (see getOutcome), so
+ * an explicit .vv for the same id can answer with one short line
+ * instead of the full lecture.
+ *
+ * event shape: { chatId, sender, messageId, source?: 'reply'|'reaction'|'arrival',
+ *   mediaBuffer?, mimetype?, mediaType?: 'image'|'video'|'audio', caption? }
  */
+
+const logger = require('../../lib/logger');
+
+// messageId -> { outcome: 'forwarded'|'unavailable', source, chatId, at }
+// Bounded: only the most recent 500 ids are kept.
+const notified = new Map();
+const NOTIFIED_MAX = 500;
+
+/** Outcome record for one view-once message id, or null if never notified. */
+function getOutcome(messageId) {
+  if (!messageId) return null;
+  return notified.get(String(messageId)) || null;
+}
+
+function recordOutcome(messageId, outcome, source, chatId) {
+  if (!messageId) return;
+  notified.set(String(messageId), { outcome, source: source || 'unknown', chatId: chatId || null, at: Date.now() });
+  if (notified.size > NOTIFIED_MAX) {
+    const first = notified.keys().next().value;
+    notified.delete(first);
+  }
+}
+
+/** Test helper: clear the dedupe/outcome record. */
+function _resetForTests() {
+  notified.clear();
+}
 
 async function getToggle(ctx, name, def) {
   try {
@@ -63,7 +98,10 @@ const VV_HINT =
  * Called by index.js when the owner replies/reacts to a view-once message.
  * Forwards the media when it was actually provided; otherwise tells the
  * owner plainly that it was unavailable. Returns 'forwarded',
- * 'unavailable', 'off' or 'error'.
+ * 'unavailable', 'duplicate' (already notified for this message id —
+ * log only, no repeat message), 'off' or 'error'.
+ * Every notification (and every deduped repeat) logs its trigger
+ * source + message id, so the console shows exactly why it fired.
  */
 async function handleViewOnceEvent(ctx, event) {
   try {
@@ -71,6 +109,8 @@ async function handleViewOnceEvent(ctx, event) {
     const owner = ownerJid(ctx);
     if (!owner) return 'error';
     const chatId = (event && event.chatId) || ctx.chatId;
+    const messageId = (event && (event.messageId || event.stanzaId || event.id)) || null;
+    const source = (event && event.source) || 'unknown';
     const buf = event && event.mediaBuffer;
     if (buf && Buffer.isBuffer(buf) && buf.length > 0) {
       const type = (event && event.mediaType) || 'image';
@@ -82,15 +122,26 @@ async function handleViewOnceEvent(ctx, event) {
       } else {
         await ctx.sock.sendMessage(owner, { image: buf, caption });
       }
+      if (messageId) recordOutcome(messageId, 'forwarded', source, chatId);
+      try { logger.info('viewonce', `notify source=${source} id=${messageId || '?'} outcome=forwarded chat=${chatId || '?'}`); } catch (_) {}
       if (chatId && chatId !== owner) {
         try { await ctx.sock.sendMessage(chatId, { text: '✅ View-once media forwarded to the owner.' }); } catch (_) {}
       }
       return 'forwarded';
     }
+    // Dedupe: this id was already answered once — never send the
+    // lecture again, whatever the trigger (repeat reply, reaction
+    // after a reply, or a re-delivered trigger). Log only.
+    if (messageId && notified.has(String(messageId))) {
+      try { logger.info('viewonce', `notify skipped (duplicate) source=${source} id=${messageId} outcome=${notified.get(String(messageId)).outcome}`); } catch (_) {}
+      return 'duplicate';
+    }
     await ctx.sock.sendMessage(owner, {
       text:
         '👁️ *View-once watch:* you replied/reacted to a view-once message in ' + (chatId || 'a chat') + ', but it could not be recovered.\n\n' + UNAVAILABLE_LINE + '\n\n' + VV_HINT,
     });
+    if (messageId) recordOutcome(messageId, 'unavailable', source, chatId);
+    try { logger.info('viewonce', `notify source=${source} id=${messageId || '?'} outcome=unavailable chat=${chatId || '?'}`); } catch (_) {}
     return 'unavailable';
   } catch (_) {
     return 'error';
@@ -130,4 +181,6 @@ const plugin = {
 };
 
 plugin.handleViewOnceEvent = handleViewOnceEvent;
+plugin.getOutcome = getOutcome;
+plugin._resetForTests = _resetForTests;
 module.exports = plugin;

@@ -61,14 +61,29 @@ module.exports = {
       // and whether the two match.
       try {
         const permissions = require('../../lib/permissions');
-        const match = permissions.isOwner(ctx.sender, cfg, ctx.db, ctx.sock);
+        const match = permissions.matchOwner
+          ? permissions.matchOwner(ctx.sender, cfg, ctx.db, ctx.sock, {
+              fromMe: !!ctx.fromMe,
+              altJids: [ctx.msg && ctx.msg.key && ctx.msg.key.participantAlt, ctx.msg && ctx.msg.key && ctx.msg.key.remoteJidAlt].filter(Boolean),
+            })
+          : { matched: permissions.isOwner(ctx.sender, cfg, ctx.db, ctx.sock), via: null };
         const eff = require('../../auth/owner').resolveEffectiveOwner(cfg, ctx.db);
         const lid = eff && eff.lid ? ` (LID ${eff.lid})` : '';
+        const how = match.matched
+          ? (match.via === 'phone'
+            ? 'Matched by: phone number'
+            : match.via === 'lid'
+              ? 'Matched by: LID'
+              : match.via === 'fromMe'
+                ? 'Matched by: sent from your linked account (fromMe — any device, any chat)'
+                : 'Matched by: owner identity')
+          : 'Matched by: no match';
         await ctx.reply(
           '👑 *Owner check*\n' +
           'Owner: +' + ownerNumber + lid + ' — source: ' + (source || 'unknown') + '\n' +
-          'You (as the bot sees you): ' + (ctx.sender || 'unknown') + '\n' +
-          (match
+          'You (as the bot sees you): ' + (ctx.sender || 'unknown') + (ctx.fromMe ? ' (fromMe — sent from the linked account)' : '') + '\n' +
+          how + '\n' +
+          (match.matched
             ? '✅ You match the owner — owner commands will work for you.'
             : '❌ You do NOT match the owner — owner commands will be denied. ' +
               'If you linked the bot, restart it so it re-detects the owner, or set OWNER_NUMBER to your number.')

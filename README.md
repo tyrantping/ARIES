@@ -381,6 +381,22 @@ The image is `node:24-alpine`, runs as a non-root user, and health-checks
    `PANEL_PORT`) now wins over `PORT`. Don't copy `.env.example` to
    `.env` with `PORT=3000` — leave `PORT` unset on panels.
 
+## What's new in 1.0.7
+
+- **Rich HTML now uses the proven card shape** — 1.0.5/1.0.6 cards
+  showed "Update WhatsApp" on the user's up-to-date Android phone
+  while another bot's cards rendered on the same phone. Cards are
+  now sent in the full proven shape: a `GenAIUnifiedResponse`
+  (with a `response_id`) whose section holds a
+  `GenAISingleLayoutViewModel` with the `FOAHtmlPrimitiveDemoDONOTUSE`
+  HTML primitive, plus `messageContextInfo.botMetadata` carrying
+  the same `response_id`, built with Baileys
+  `generateWAMessageFromContent` and sent with `relayMessage`.
+  `.richvariant foa` keeps the old 1.0.4 flat-JSON envelope as a
+  legacy fallback, and `.richtest` still sends a tiny card to check
+  rendering in seconds. The document send stays only as a fallback
+  if the inline send fails.
+
 ## What's new in 1.0.6
 
 - **Self-update now works out of the box** — the update source

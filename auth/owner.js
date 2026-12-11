@@ -95,31 +95,56 @@ function jidLidOf(me) {
  * LID. `sockOrMe` is optional: a live Baileys socket (sock.user) or a
  * user object ({ id, lid }) — the sender also matches when it equals
  * the live linked account, even if the DB save failed.
+ * `opts` (optional) may be a boolean (fromMe) or an object
+ * { fromMe, altJids }: fromMe means the message was sent by the
+ * linked account itself, from any of its devices, in any chat — that
+ * is the owner by definition (RIOT: isOwnerEvent = fromMe, and
+ * handler.js "fromMe DM = owner by definition"). It only counts when
+ * SOME owner identity can be resolved at all (env, detected, or live
+ * socket); a bare fromMe flag with no resolvable owner never grants
+ * access, so "no owner" still means "everyone denied".
  */
-function isOwnerJid(jid, config, db, sockOrMe) {
-  if (!jid) return false;
-  const senderDigits = jidDigits(jid);
-  const senderLid = jidLid(jid);
+function isOwnerJid(jid, config, db, sockOrMe, opts) {
+  return matchOwner(jid, config, db, sockOrMe, opts).matched;
+}
+
+/**
+ * Like isOwnerJid, but also says HOW the sender matched:
+ * { matched, via: 'phone'|'lid'|'fromMe'|null, owner }.
+ * `via` is what .owner shows in its diagnostics. Phone/LID matches
+ * are preferred over fromMe so the diagnostic names the concrete
+ * identity when one exists.
+ */
+function matchOwner(jid, config, db, sockOrMe, opts) {
+  const fromMe = opts === true || (opts && opts.fromMe === true);
+  const altJids = (opts && Array.isArray(opts.altJids) ? opts.altJids : []).filter(Boolean);
   const owner = resolveEffectiveOwner(config, db);
-  if (owner) {
-    if (senderDigits && owner.digits && senderDigits === owner.digits) return true;
-    if (senderLid && owner.lid && senderLid === owner.lid) return true;
-    // A LID sender whose LID number equals the stored phone digits is
-    // not a match (LID and phone numbers are different namespaces), so
-    // no cross-comparison here.
-  }
-  // Live-socket fallback: the sender is the account this socket is
-  // linked as, right now.
   const me = sockOrMe && sockOrMe.user ? sockOrMe.user : sockOrMe;
-  if (me) {
-    const meDigits = jidDigits(me.id || me);
-    const meLid = jidLidOf(me);
-    if (senderDigits && meDigits && senderDigits === meDigits) return true;
-    if (senderLid && meLid && senderLid === meLid) return true;
-    // The linked account's own phone JID vs a LID sender cannot be
-    // compared without the stored LID — the DB path above covers it.
+  const meDigits = me ? jidDigits(me.id || me) : '';
+  const meLid = me ? jidLidOf(me) : '';
+  const noMatch = { matched: false, via: null, owner };
+
+  if (!jid && !fromMe) return noMatch;
+  const candidates = [jid, ...altJids].filter(Boolean);
+  for (const cand of candidates) {
+    const d = jidDigits(cand);
+    const l = jidLid(cand);
+    if (owner) {
+      if (d && owner.digits && d === owner.digits) return { matched: true, via: 'phone', owner };
+      if (l && owner.lid && l === owner.lid) return { matched: true, via: 'lid', owner };
+    }
+    if (me) {
+      if (d && meDigits && d === meDigits) return { matched: true, via: 'phone', owner };
+      if (l && meLid && l === meLid) return { matched: true, via: 'lid', owner };
+    }
   }
-  return false;
+  // Sent by the linked account itself (any device, any chat — self-chat,
+  // group, or a DM with someone else): the owner, provided an owner
+  // identity exists at all to anchor it.
+  if (fromMe && hasAnyOwner(config, db, sockOrMe)) {
+    return { matched: true, via: 'fromMe', owner };
+  }
+  return noMatch;
 }
 
 /** True when any owner identity exists at all (env, detected, or live socket). */
@@ -136,4 +161,4 @@ function resolveEffectiveOwnerJid(config, db) {
   return eff ? eff.jid : null;
 }
 
-module.exports = { normaliseNumber, resolveOwnerJid, resolveEffectiveOwner, resolveEffectiveOwnerJid, isOwnerJid, jidDigits, jidLid, jidLidOf, hasAnyOwner };
+module.exports = { normaliseNumber, resolveOwnerJid, resolveEffectiveOwner, resolveEffectiveOwnerJid, isOwnerJid, matchOwner, jidDigits, jidLid, jidLidOf, hasAnyOwner };

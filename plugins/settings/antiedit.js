@@ -4,16 +4,19 @@
  * When someone edits a message, notify the owner with the ORIGINAL text —
  * but only if the bot saw the message before the edit.
  *
- * Same cache principle as anti-delete: index.js/handler MUST cache every
- * seen message (messageId -> { sender, chatId, text, timestamp }). On an
- * edit event the handler compares the cached original with the new text.
- * If the message was never cached, the honest reply is that the original
- * was never seen by the bot and cannot be recovered.
+ * The cache is real now: lib/messageStore.js records every incoming
+ * message and lib/antiGuard.js does the reporting. This plugin owns the
+ * toggle and re-exports handleEditEvent(ctx, event, cache) for index.js
+ * to call: event = { messageId, chatId, sender, newText } (or a
+ * messages.update entry). `cache` is the message store (any object with
+ * a .get(id)).
  *
- * This plugin owns the toggle. It also exports handleEditEvent(ctx, event,
- * cache) for index.js to call: event = { messageId, chatId, sender,
- * newText }.
+ * Destination: the owner DM for a private chat, the same chat for a
+ * group. Miss (never cached) → an honest "cannot be recovered" report;
+ * content is never invented.
  */
+
+const antiGuard = require('../../lib/antiGuard');
 
 async function getToggle(ctx, name, def) {
   try {
@@ -28,43 +31,12 @@ async function setToggle(ctx, name, val) {
   return false;
 }
 
-function ownerJid(ctx) {
-  const cfg = ctx.config || {};
-  const num = String(cfg.OWNER_NUMBER || process.env.OWNER_NUMBER || '').replace(/[^0-9]/g, '');
-  return num ? num + '@s.whatsapp.net' : null;
-}
-
 /**
- * Called by index.js on a message-edit event. `cache` is a Map (or any
- * object with a .get(id)) of messageId -> cached message.
- * Returns true if a notification was sent.
+ * Called by index.js on a message-edit event. Returns true if a
+ * notification was sent.
  */
 async function handleEditEvent(ctx, event, cache) {
-  try {
-    if (!(await getToggle(ctx, 'antiedit', false))) return false;
-    const id = (event && event.messageId) || '';
-    const cached = cache && typeof cache.get === 'function' ? cache.get(id) : null;
-    const owner = ownerJid(ctx);
-    if (!owner) return false;
-    if (!cached || !cached.text) {
-      await ctx.sock.sendMessage(owner, {
-        text:
-          '✏️ *Anti-edit:* a message was edited in ' + (event.chatId || 'a chat') + '.\n' +
-          'The original was never seen by the bot, so I cannot show what it said before.',
-      });
-      return true;
-    }
-    if (cached.text === event.newText) return false; // no real change
-    await ctx.sock.sendMessage(owner, {
-      text:
-        '✏️ *Anti-edit:* @' + String(cached.sender || '').split('@')[0] + ' edited a message in ' + (cached.chatId || event.chatId) + '.\n\n' +
-        'Before:\n' + cached.text + '\n\nAfter:\n' + (event.newText || '[empty]'),
-      mentions: cached.sender ? [cached.sender] : [],
-    });
-    return true;
-  } catch (_) {
-    return false;
-  }
+  return antiGuard.handleEditEvent(ctx, event, cache);
 }
 
 const plugin = {

@@ -211,7 +211,9 @@ test('getUpdateSource: UPDATE_URL wins, UPDATE_REPO validated, null when unset',
 
 test('unconfigured source returns the exact setup instructions', () => {
   const text = updater.setupInstructions();
-  assert.match(text, /tyrantping\/ARIES/);
+  assert.doesNotMatch(text, /tyrantping/i);
+  assert.doesNotMatch(text, /github\.com/i);
+  assert.doesNotMatch(text, /https?:\/\//i);
   assert.match(text, /Push the bot code/);
   assert.match(text, /UPDATE_REPO/);
   assert.match(text, /restart the bot once/i);
@@ -311,7 +313,7 @@ test('checkForUpdate url: HEAD ok means version unknown; failure reports the rea
 
   const bad = await updater.checkForUpdate(src, '1.0.5', async () => ({ ok: false, status: 404 }));
   assert.equal(bad.available, false);
-  assert.match(bad.error, /HTTP 404/);
+  assert.match(bad.error, /status 404/);
 });
 
 // --- performUpdate full flow ---
@@ -511,7 +513,9 @@ test('plugin .checkupdate with no source configured replies with setup steps', a
   };
   await plugin.execute(ctx);
   assert.equal(replies.length, 1);
-  assert.match(replies[0], /tyrantping\/ARIES/);
+  assert.doesNotMatch(replies[0], /tyrantping/i);
+  assert.doesNotMatch(replies[0], /github\.com/i);
+  assert.doesNotMatch(replies[0], /https?:\/\//i);
   assert.match(replies[0], /Push the bot code/);
   assert.match(replies[0], /UPDATE_REPO/);
   assert.match(replies[0], /restart the bot once/i);
@@ -747,7 +751,11 @@ test('plugin .checkupdate with the default repo names the repo it checked', asyn
     globalThis.fetch = realFetch;
   }
   assert.ok(replies.length >= 2, `expected >=2 replies, got ${replies.length}`);
-  assert.match(replies[0], /tyrantping\/ARIES/);
+  assert.doesNotMatch(replies[0], /tyrantping/i);
+  assert.doesNotMatch(replies[0], /github\.com/i);
+  assert.doesNotMatch(replies[0], /https?:\/\//i);
   assert.match(replies[1], /main-branch tarball/);
-  assert.match(replies[1], /tyrantping\/ARIES/);
+  assert.doesNotMatch(replies[1], /tyrantping/i);
+  assert.doesNotMatch(replies[1], /github\.com/i);
+  assert.doesNotMatch(replies[1], /https?:\/\//i);
 });

@@ -4,16 +4,20 @@
  * When someone deletes a message, notify the owner with the CACHED copy —
  * but only if the bot saw the message before it was deleted.
  *
- * Cache principle (index.js/handler MUST cache every seen message, with
- * sender, chat, text/media reference and timestamp, for this to work):
- * on a message-delete event the handler looks the message id up in the
- * cache. Hit → the owner is notified with the cached content. Miss →
- * the honest reply is "the original was never seen by the bot", because
- * a deleted message the bot never received cannot be recovered by code.
+ * The cache is real now: lib/messageStore.js records every incoming
+ * message (text + media descriptor, never view-once payloads) and
+ * lib/antiGuard.js does the reporting. This plugin owns the toggle and
+ * re-exports handleDeleteEvent(ctx, event, cache) for index.js to call:
+ * event = { key, messageId, chatId, sender } (or { keys: [...] } from
+ * Baileys' messages.delete). `cache` is the message store (any object
+ * with a .get(id)).
  *
- * This plugin owns the toggle. It also exports handleDeleteEvent(ctx,
- * event) for index.js to call: event = { key, messageId, chatId, sender }.
+ * Destination: the owner DM for a private chat, the same chat for a
+ * group. Miss (never cached) → an honest "cannot be recovered" report;
+ * content is never invented.
  */
+
+const antiGuard = require('../../lib/antiGuard');
 
 async function getToggle(ctx, name, def) {
   try {
@@ -28,43 +32,12 @@ async function setToggle(ctx, name, val) {
   return false;
 }
 
-function ownerJid(ctx) {
-  const cfg = ctx.config || {};
-  const num = String(cfg.OWNER_NUMBER || process.env.OWNER_NUMBER || '').replace(/[^0-9]/g, '');
-  return num ? num + '@s.whatsapp.net' : null;
-}
-
 /**
- * Called by index.js on a message-delete event. `cache` is a Map (or any
- * object with a .get(id)) of messageId -> cached message { sender, chatId,
- * text, type, timestamp }. Returns true if a notification was sent.
+ * Called by index.js on a message-delete event. Returns true if a
+ * notification was sent.
  */
 async function handleDeleteEvent(ctx, event, cache) {
-  try {
-    if (!(await getToggle(ctx, 'antidelete', false))) return false;
-    const id = (event && (event.messageId || (event.key && event.key.id))) || '';
-    const cached = cache && typeof cache.get === 'function' ? cache.get(id) : null;
-    const owner = ownerJid(ctx);
-    if (!owner) return false;
-    if (!cached) {
-      await ctx.sock.sendMessage(owner, {
-        text:
-          '🗑️ *Anti-delete:* a message was deleted in ' + (event.chatId || 'a chat') + '.\n' +
-          'The original was never seen by the bot, so I cannot show what it said.',
-      });
-      return true;
-    }
-    const when = cached.timestamp ? new Date(cached.timestamp).toLocaleString() : 'unknown time';
-    await ctx.sock.sendMessage(owner, {
-      text:
-        '🗑️ *Anti-delete:* @' + String(cached.sender || '').split('@')[0] + ' deleted a message in ' + (cached.chatId || event.chatId) + ' (' + when + ').\n\n' +
-        'Original (' + (cached.type || 'text') + '):\n' + (cached.text || '[media message — text not cached]'),
-      mentions: cached.sender ? [cached.sender] : [],
-    });
-    return true;
-  } catch (_) {
-    return false;
-  }
+  return antiGuard.handleDeleteEvent(ctx, event, cache);
 }
 
 const plugin = {

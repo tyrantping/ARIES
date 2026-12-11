@@ -2,12 +2,18 @@
 /**
  * ARIES MD — .richvariant [genai|foa] (owner only)
  *
- * Switches the Rich HTML __typename variant used by sendRichHtml:
- *   genai — 'GenAIaeacdsnwHtmlPrimitive' (default; the form the Sep 2026
- *           audit verified rendering on Android)
- *   foa   — 'FOAHtmlPrimitiveDemoDONOTUSE' (the 1.0.4 form; current
- *           Android clients show "Update WhatsApp" for it, kept as a
- *           fallback in case a client only recognises that one)
+ * Switches the Rich HTML ENVELOPE shape used by sendRichHtml
+ * (1.0.7: the variant selects the shape, not just a typename):
+ *   genai — the full proven shape (default): a GenAIUnifiedResponse
+ *           with response_id, whose section holds a
+ *           GenAISingleLayoutViewModel with the FOA HTML primitive,
+ *           plus messageContextInfo.botMetadata carrying the same
+ *           response_id. This is the shape that renders on the
+ *           user's phone.
+ *   foa   — the old 1.0.4 flat-JSON envelope (legacy fallback):
+ *           bare sections JSON with the FOA primitive, no
+ *           messageContextInfo, no forwarding contextInfo. Current
+ *           Android clients show "Update WhatsApp" for it.
  * With no argument it reports the current variant. The setting is
  * persisted in the DB ('richVariant') and survives restarts.
  * Owner check uses the shared lib/permissions check, like the evolve
@@ -28,8 +34,8 @@ async function currentVariant(ctx) {
 
 function describe(variant) {
   return variant === 'foa'
-    ? `*foa* — \`${FOA_TYPENAME}\` (1.0.4 form; current Android shows "Update WhatsApp" for it)`
-    : `*genai* — \`${GENAI_TYPENAME}\` (default; Sep 2026 audit verified form)`;
+    ? `*foa* — flat 1.0.4 envelope with \`${FOA_TYPENAME}\` (legacy fallback; current Android shows "Update WhatsApp" for it)`
+    : `*genai* — \`${GENAI_TYPENAME}\` envelope + \`${FOA_TYPENAME}\` primitive (default; the proven shape that renders on the user's phone)`;
 }
 
 module.exports = {

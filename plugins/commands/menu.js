@@ -208,7 +208,7 @@ async function getAppearance(ctx) {
 function textMenu(ctx, appearance, categories) {
   const cfg = ctx.config || {};
   const name = cfg.BOT_NAME || 'ARIES MD';
-  const version = cfg.version || '1.0.6';
+  const version = cfg.version || '1.0.7';
   const prefix = ctx.prefix || cfg.PREFIX || '.';
   const uptime = fmtUptime(process.uptime() * 1000);
   const connected = ctx.sock && ctx.sock.user ? 'Connected' : 'Unknown';
@@ -242,7 +242,7 @@ function textMenu(ctx, appearance, categories) {
     lines.push('╰─────────────────', '');
   }
   lines.push('Type ' + prefix + 'help <command> for details on a command.');
-  lines.push('Rich HTML is an undocumented Meta AI card (rendered on Android, Sep 2026 audit; iOS/Web untested) — if it does not render, use .menu 1.');
+  lines.push('Rich HTML is an undocumented Meta AI card (GenAIUnifiedResponse envelope + FOA HTML primitive — the proven shape that renders on Android; iOS/Web untested) — if it does not render, use .menu 1.');
   return lines.join('\n');
 }
 
@@ -256,7 +256,7 @@ async function richMenu(ctx) {
     if (lib && typeof lib.buildMenuCard === 'function') {
       html = lib.buildMenuCard({
         botName: cfg.BOT_NAME || 'ARIES MD',
-        version: cfg.version || '1.0.6',
+        version: cfg.version || '1.0.7',
         prefix,
         categories,
       });

@@ -35,6 +35,8 @@ const pairing = require('./auth/pairing');
 const { loadAuth, clearSession } = require('./auth/session');
 const { resolvePublicUrl, resolvePublicUrlAsync } = require('./lib/publicUrl');
 const statusHandler = require('./lib/statusHandler');
+const antiGuard = require('./lib/antiGuard');
+const { messageStore } = require('./lib/messageStore');
 const permissions = require('./lib/permissions');
 const viewonceTrigger = require('./lib/viewonceTrigger');
 const { extractViewOnce, tryDownloadViewOnce, upsertViewOnce } = viewonceTrigger;
@@ -126,15 +128,19 @@ async function viewOnceHook(sock, event, payload) {
       if (event === 'messages.reaction') {
         // Baileys reaction shape: { key, reaction: { key, text } }.
         const reactedKey = (entry.reaction && entry.reaction.key) || entry.key;
-        const reactor = (entry.key && (entry.key.participant || entry.key.remoteJid)) || null;
+        // In a DM the reactor is the peer — unless the reaction is fromMe
+        // (the linked account itself), in which case there is no peer JID
+        // to match; the owner check then uses the fromMe flag (1.0.7).
+        const fromMe = !!(entry.key && entry.key.fromMe);
+        const reactor = fromMe ? null : ((entry.key && (entry.key.participant || entry.key.remoteJid)) || null);
         if (!reactedKey || !reactedKey.id) continue;
         const cached = viewOnceCache.get(reactedKey.id);
         if (!cached) continue;
-        if (!permissions.isOwner(reactor, config, db, sock)) continue;
+        if (!permissions.isOwner(reactor, config, db, sock, { fromMe })) continue;
         const buf = await tryDownloadViewOnce(sock, cached.wrapper);
         await watch.handleViewOnceEvent(
           { sock, chatId: cached.chatId, config, db },
-          { chatId: cached.chatId, mediaBuffer: buf || undefined, mediaType: cached.type, mimetype: cached.mimetype }
+          { chatId: cached.chatId, messageId: reactedKey.id, source: 'reaction', mediaBuffer: buf || undefined, mediaType: cached.type, mimetype: cached.mimetype }
         );
       } else if (event === 'messages.update') {
         // An update that carries view-once content (rare) — cache it.
@@ -686,6 +692,15 @@ async function connectWhatsApp(dashboardServer, urlReady) {
           logger.error('viewonce', `View-once handling failed: ${err.message}`);
         }
         try {
+          // Anti-delete / anti-edit observer: caches the message (1.0.7)
+          // and handles protocol REVOKE / MESSAGE_EDIT seen in upsert.
+          await antiGuard.observeUpsertMessage(
+            { sock: thisSock, db, config, logger }, msg, messageStore,
+          );
+        } catch (err) {
+          logger.error('antiguard', `Observe failed: ${err.message}`);
+        }
+        try {
           await commandHandler.handleMessage(thisSock, msg, { config, db });
         } catch (err) {
           logger.error('messages', `upsert handling failed: ${err.message}`);
@@ -695,6 +710,15 @@ async function connectWhatsApp(dashboardServer, urlReady) {
 
     thisSock.ev.on('messages.update', async (updates) => {
       await viewOnceHook(thisSock, 'messages.update', updates);
+      await antiGuard.handleUpdateEvent(
+        { sock: thisSock, db, config, logger }, updates, messageStore,
+      ).catch((err) => logger.error('antiguard', `Update handling failed: ${err.message}`));
+    });
+
+    thisSock.ev.on('messages.delete', async (item) => {
+      await antiGuard.handleDeleteEvent(
+        { sock: thisSock, db, config, logger }, item, messageStore,
+      ).catch((err) => logger.error('antiguard', `Delete handling failed: ${err.message}`));
     });
 
     thisSock.ev.on('messages.reaction', async (reactions) => {

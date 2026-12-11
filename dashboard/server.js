@@ -49,7 +49,7 @@ try {
   QRCode = null; // QR is optional; pairing still works with the code alone.
 }
 
-const VERSION = '1.0.6';
+const VERSION = '1.0.7';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12h
 const COOKIE_NAME = 'aries_session';
 const LOGIN_LIMIT_WINDOW_MS = 15 * 60 * 1000;

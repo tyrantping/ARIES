@@ -7,7 +7,7 @@
     "pino": "10.4.0",
     "qrcode": "1.5.4"
   },
-  "description": "ARIES MD — a fresh WhatsApp bot built on Baileys",
+  "description": "ARIES MD \u2014 a fresh WhatsApp bot built on Baileys",
   "engines": {
     "node": ">=20"
   },
@@ -20,5 +20,5 @@
     "test": "node --test --test-concurrency=1 tests/*.test.js"
   },
   "type": "commonjs",
-  "version": "1.0.6"
+  "version": "1.0.7"
 }

@@ -17,7 +17,7 @@ const updater = require('../../lib/updater');
 function isOwner(ctx) {
   try {
     const permissions = require('../../lib/permissions');
-    if (permissions.isOwner(ctx.sender, ctx.config || {}, ctx.db, ctx.sock)) return true;
+    if (permissions.isOwner(ctx.sender, ctx.config || {}, ctx.db, ctx.sock, { fromMe: !!ctx.fromMe })) return true;
   } catch (_) {}
   return false;
 }
@@ -30,11 +30,16 @@ function installedVersion() {
   }
 }
 
-/** Human-readable update source, so .checkupdate says what it checked. */
-function sourceLabel(source) {
-  if (!source) return 'no update source configured';
-  if (source.kind === 'url') return `direct URL ${source.url}`;
-  return `GitHub repo ${source.repo}`;
+/**
+ * No update reply may name the update source or print a link (1.0.7):
+ * no URLs, no repo names — only "the update source", generically.
+ * Error text coming back from the updater is scrubbed the same way
+ * before it is shown, so a network error can never leak a URL either.
+ */
+function sanitise(text) {
+  return String(text || '')
+    .replace(/https?:\/\/\S+/g, 'the update source')
+    .replace(/[\w.-]+\/[\w.-]+/g, (m) => (m === 'owner/repo' ? m : 'the update source'));
 }
 
 module.exports = {
@@ -60,23 +65,23 @@ module.exports = {
           await ctx.reply(updater.setupInstructions());
           return;
         }
-        await ctx.reply(`🔄 Checking for updates…\nSource: ${sourceLabel(source)}`);
+        await ctx.reply('🔄 Checking for updates…\nSource: the update source');
         const check = await updater.checkForUpdate(source, installed);
         if (check.available === true) {
           await ctx.reply(
-            `⬆️ *Update available:* ${installed} → *${check.latest}*\nSource: ${sourceLabel(source)}\n\nRun .update to install it (the bot restarts after installing).`
+            `⬆️ *Update available:* ${installed} → *${check.latest}*\n\nRun .update to install it (the bot restarts after installing).`
           );
         } else if (check.available === 'unknown') {
           await ctx.reply(
             check.via === 'tarball'
-              ? `🔄 No release found — checking the main-branch tarball instead.\nSource: ${sourceLabel(source)}\n\nThe version is only known after download. Run .update to download it — if it is not newer than ${installed}, nothing is installed.`
-              : `🔄 Update source is a direct zip URL, so the version is only known after download.\nSource: ${sourceLabel(source)}\n\nRun .update to download it — if it is not newer than ${installed}, nothing is installed.`
+              ? `🔄 No release found — checking the main-branch tarball instead.\n\nThe version is only known after download. Run .update to download it — if it is not newer than ${installed}, nothing is installed.`
+              : `🔄 The update source is a direct download, so the version is only known after download.\n\nRun .update to download it — if it is not newer than ${installed}, nothing is installed.`
           );
         } else {
           await ctx.reply(
             check.error
-              ? `⚠️ Could not check for updates: ${check.error}\nSource: ${sourceLabel(source)}`
-              : `✅ You are up to date (version ${installed}).\nSource: ${sourceLabel(source)}`
+              ? `⚠️ Could not check for updates: ${sanitise(check.error)}`
+              : `✅ You are up to date (version ${installed}).`
           );
         }
         return;
@@ -92,7 +97,7 @@ module.exports = {
       if (check.available === false) {
         await ctx.reply(
           check.error
-            ? `⚠️ Could not check for updates: ${check.error}`
+            ? `⚠️ Could not check for updates: ${sanitise(check.error)}`
             : `✅ Already up to date (version ${installed}) — nothing installed.`
         );
         return;
@@ -100,8 +105,8 @@ module.exports = {
       await ctx.reply(
         check.available === 'unknown'
           ? (check.via === 'tarball'
-            ? `⬇️ Downloading the main-branch tarball from ${sourceLabel(source)}… (version is checked from the downloaded tarball)`
-            : '⬇️ Downloading the update… (version is checked from the downloaded zip)')
+            ? '⬇️ Downloading the main-branch tarball… (version is checked from the downloaded tarball)'
+            : '⬇️ Downloading the update… (version is checked from the downloaded file)')
           : `⬇️ Downloading update ${installed} → ${check.latest}…`
       );
       const result = await updater.performUpdate({
@@ -110,7 +115,7 @@ module.exports = {
       });
       if (!result.ok) {
         await ctx.reply(
-          `❌ Update failed: ${result.error}` +
+          `❌ Update failed: ${sanitise(result.error)}` +
           (result.restored === true
             ? '\n\nThe previous version was restored from backup — the bot is unchanged.'
             : result.restored === false
@@ -120,7 +125,7 @@ module.exports = {
         return;
       }
       const npmNote = result.npmInstall && result.npmInstall.ok === false
-        ? `\n\n⚠️ Note: npm install reported a problem during the update (${result.npmInstall.error || 'see logs'}), but the new code passed its syntax check, so the update went ahead.`
+        ? `\n\n⚠️ Note: npm install reported a problem during the update (${sanitise(result.npmInstall.error || 'see logs')}), but the new code passed its syntax check, so the update went ahead.`
         : '';
       await ctx.reply(
         `✅ Updated ${result.from} → *${result.to}*.\n\nRestarting now — the bot will come back on the new version.${npmNote}`
@@ -129,7 +134,7 @@ module.exports = {
       // restarts the bot on the new code.
       setTimeout(() => process.exit(0), 2000);
     } catch (err) {
-      try { await ctx.reply(`❌ Update failed: ${err.message || err}`); } catch (_) {}
+      try { await ctx.reply(`❌ Update failed: ${sanitise(err.message || err)}`); } catch (_) {}
     }
   },
 };

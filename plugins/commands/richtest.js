@@ -6,9 +6,12 @@
  * text, static-first, no scripts that matter) using the CURRENT
  * 'richVariant' DB value via sendRichHtml, so the user can test in
  * seconds whether the current variant renders on their phone without
- * waiting for the full menu. If the card renders, the variant works;
- * if WhatsApp says "Update WhatsApp", switch with
- * .richvariant genai|foa and test again.
+ * waiting for the full menu. 'genai' (default) is the full proven
+ * shape (GenAIUnifiedResponse + FOA HTML primitive, built with
+ * generateWAMessageFromContent); 'foa' is the old 1.0.4 flat-JSON
+ * envelope. If the card renders, the variant works; if WhatsApp
+ * says "Update WhatsApp", switch with .richvariant genai|foa and
+ * test again.
  */
 
 const { sendRichHtml, getStoredRichVariant } = require('../../lib/richHtmlSend');

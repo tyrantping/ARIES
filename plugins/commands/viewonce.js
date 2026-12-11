@@ -19,7 +19,9 @@ function isOwner(ctx) {
   // socket identity. OWNER_NUMBERS is handled inside permissions too.
   try {
     const permissions = require('../../lib/permissions');
-    return permissions.isOwner(ctx.sender, ctx.config || {}, ctx.db, ctx.sock);
+    // 1.0.7: forward ctx.fromMe so an owner command sent by the linked
+    // account itself (any chat) matches, like the command handler does.
+    return permissions.isOwner(ctx.sender, ctx.config || {}, ctx.db, ctx.sock, { fromMe: !!ctx.fromMe });
   } catch (_) {}
   return false;
 }
@@ -64,8 +66,24 @@ module.exports = {
       // re-implement extraction here; the trigger and .vv must agree on
       // what counts as a quoted view-once message.
       const { extractQuotedViewOnce, tryDownloadViewOnce } = require('../../lib/viewonceTrigger');
-      const extracted = extractQuotedViewOnce(quoted);
+      // 1.0.7: if this view-once message was already checked (the watch
+      // already notified for it), an explicit .vv answers with one short
+      // line instead of the full lecture.
+      const alreadyChecked = async () => {
+        try {
+          const { messageContextInfo, getNotifiedOutcome } = require('../../lib/viewonceTrigger');
+          const ci = messageContextInfo(ctx.msg);
+          const id = ci && ci.stanzaId ? String(ci.stanzaId) : null;
+          if (id && getNotifiedOutcome(id)) {
+            await ctx.reply('👁️ That view-once message was already checked — the media could not be recovered.');
+            return true;
+          }
+        } catch (_) {}
+        return false;
+      };
+      const extracted = extractQuotedViewOnce(quoted, { allowBareMedia: true });
       if (!extracted || !extracted.media) {
+        if (await alreadyChecked()) return;
         await ctx.reply(
           '❌ That message has no view-once media I can download.\n' +
           'The media payload was unavailable — WhatsApp withholds view-once media from web-class linked devices and it cannot be recovered by code.'
@@ -83,6 +101,7 @@ module.exports = {
         buffer = null;
       }
       if (!buffer || !buffer.length) {
+        if (await alreadyChecked()) return;
         await ctx.reply(
           '❌ I could not download that view-once media.\n' +
           'The media payload was unavailable — WhatsApp withholds view-once media from web-class linked devices and it cannot be recovered by code. ' +
