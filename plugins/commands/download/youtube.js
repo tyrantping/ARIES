@@ -1,7 +1,7 @@
 'use strict';
 /**
  * ARIES MD — .youtube <url> / .yt / .ytdl
- * Downloads a YouTube video via yt-dlp (must be installed on the host).
+ * Downloads a YouTube video via yt-dlp (auto-installed by the bot when missing).
  * Host allowlist, MAX_DOWNLOAD_MB enforcement, real native media on
  * success, honest error otherwise. Never returns a fake file.
  * Optional: .youtube <url> audio — downloads audio only (mp3/m4a).
@@ -27,8 +27,14 @@ function run(cmd, args, timeoutMs) {
 }
 
 async function hasYtDlp() {
-  try { await run('yt-dlp', ['--version'], 15000); return true; } catch (_) { return false; }
+  try {
+    const { ensureYtDlp } = require('../../../lib/ytdlp');
+    const res = await ensureYtDlp();
+    if (res.ok) { global.__ariesYtDlpPath = res.path; return true; }
+    return false;
+  } catch (_) { return false; }
 }
+function ytDlpBin() { return global.__ariesYtDlpPath || 'yt-dlp'; }
 
 function maxMb(ctx) {
   const v = Number((ctx.config && ctx.config.MAX_DOWNLOAD_MB) || process.env.MAX_DOWNLOAD_MB || 50);
@@ -58,7 +64,7 @@ module.exports = {
         return;
       }
       if (!(await hasYtDlp())) {
-        await ctx.reply('❌ yt-dlp is not installed on this host — install it or set YOUTUBE_API_KEY. I cannot download YouTube media without it.');
+        await ctx.reply('❌ yt-dlp is not installed on this host — I tried to install it automatically and could not — check the bot logs, or install yt-dlp on the host. No API key is needed.');
         return;
       }
       const audioOnly = (args[1] || '').toLowerCase() === 'audio';
@@ -74,7 +80,7 @@ module.exports = {
       }
       ytArgs.push(url.href);
       try {
-        await run('yt-dlp', ytArgs, 180000);
+        await run(ytDlpBin(), ytArgs, 180000);
       } catch (err) {
         await ctx.reply('❌ YouTube download failed. The video may be private, age-restricted, removed, or YouTube blocked the download. (yt-dlp: ' + String(err.message || err).slice(0, 160) + ')');
         return;

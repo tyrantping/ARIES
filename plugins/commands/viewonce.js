@@ -14,17 +14,14 @@
  */
 
 function isOwner(ctx) {
-  const owners = [];
-  const cfg = ctx.config || {};
-  if (cfg.OWNER_NUMBER) owners.push(String(cfg.OWNER_NUMBER));
-  if (cfg.OWNER_NUMBERS) owners.push(...[].concat(cfg.OWNER_NUMBERS));
-  if (process.env.OWNER_NUMBER) owners.push(process.env.OWNER_NUMBER);
-  if (!owners.length) return false;
-  const sender = String(ctx.sender || '').replace(/[^0-9]/g, '');
-  return owners.some((o) => {
-    const n = String(o).replace(/[^0-9]/g, '');
-    return n && (sender === n || sender.endsWith(n));
-  });
+  // Effective owner: env OWNER_NUMBER wins, else the auto-detected
+  // linked account (digits + LID, see auth/owner.js), plus the live
+  // socket identity. OWNER_NUMBERS is handled inside permissions too.
+  try {
+    const permissions = require('../../lib/permissions');
+    return permissions.isOwner(ctx.sender, ctx.config || {}, ctx.db, ctx.sock);
+  } catch (_) {}
+  return false;
 }
 
 function getQuotedMessage(ctx) {
@@ -61,44 +58,29 @@ module.exports = {
         await ctx.reply('❌ Reply to a view-once message with .vv to try retrieving its media.');
         return;
       }
-      // A view-once message wraps the real content in viewOnceMessage (v2:
-      // viewOnceMessageV2). Unwrap it; if the inner content is missing or
-      // marked unavailable, there is no payload to download.
-      const inner = quoted.viewOnceMessage || quoted.viewOnceMessageV2 || quoted;
-      const content = inner.message || inner;
-      const mediaTypes = ['imageMessage', 'videoMessage', 'audioMessage'];
-      let media = null;
-      let type = null;
-      for (const t of mediaTypes) {
-        if (content && content[t]) { media = content[t]; type = t.replace('Message', ''); break; }
-      }
-      if (!media) {
+      // Shared extraction (lib/viewonceTrigger.js): handles the full
+      // view-once message, the wrapper itself, and the inner media
+      // message — the same shapes the reply trigger accepts. Do not
+      // re-implement extraction here; the trigger and .vv must agree on
+      // what counts as a quoted view-once message.
+      const { extractQuotedViewOnce, tryDownloadViewOnce } = require('../../lib/viewonceTrigger');
+      const extracted = extractQuotedViewOnce(quoted);
+      if (!extracted || !extracted.media) {
         await ctx.reply(
           '❌ That message has no view-once media I can download.\n' +
           'The media payload was unavailable — WhatsApp withholds view-once media from web-class linked devices and it cannot be recovered by code.'
         );
         return;
       }
-      if (media.viewOnce === false && !quoted.viewOnceMessage && !quoted.viewOnceMessageV2) {
-        // Not actually a view-once message, but still try the download.
-      }
+      const { wrapper, media, type, mimetype } = extracted;
+      // A view-once message wraps the real content in viewOnceMessage (v2:
+      // viewOnceMessageV2). If the inner content is missing or marked
+      // unavailable, there is no payload to download.
       let buffer = null;
       try {
-        const baileys = require('@whiskeysockets/baileys');
-        if (typeof baileys.downloadContentFromMessage === 'function') {
-          const stream = await baileys.downloadContentFromMessage(media, type);
-          const chunks = [];
-          for await (const chunk of stream) chunks.push(chunk);
-          buffer = Buffer.concat(chunks);
-        }
+        buffer = await tryDownloadViewOnce(ctx.sock, wrapper);
       } catch (_) {
         buffer = null;
-      }
-      if (!buffer && ctx.sock && typeof ctx.sock.downloadMediaMessage === 'function') {
-        try {
-          const out = await ctx.sock.downloadMediaMessage({ message: quoted });
-          buffer = Buffer.isBuffer(out) ? out : Buffer.from(out || []);
-        } catch (_) {}
       }
       if (!buffer || !buffer.length) {
         await ctx.reply(

@@ -48,12 +48,32 @@ test('normaliseNumber strips +, spaces and dashes', (t) => {
   assert.equal(pairing.normaliseNumber(undefined), '');
 });
 
-test('waitForHandshake resolves true immediately when creds already prove the handshake', async (t) => {
+test('registrationId alone is NOT handshake proof (root cause of "Connection Closed")', async (t) => {
   if (!pairing) t.skip('requires auth/pairing.js');
-  const sock = fakeSock({ authState: { creds: { registrationId: 12345 } } });
+  // Baileys creates registrationId when creds are generated — before any connection.
+  const sock = fakeSock({ authState: { creds: { registrationId: 12345, signalIdentity: 'x' } } });
+  assert.equal(pairing.isPairReady(sock), false);
+  assert.equal(await pairing.waitForHandshake(sock, 50), false);
+});
+
+test('waitForHandshake resolves true once markPairReady was called, or on first qr', async (t) => {
+  if (!pairing) t.skip('requires auth/pairing.js');
+  const sock = fakeSock();
+  pairing.markPairReady(sock);
   assert.equal(await pairing.waitForHandshake(sock, 1000), true);
-  const sock2 = fakeSock({ authState: { creds: { signalIdentity: 'deadbeef' } } });
-  assert.equal(await pairing.waitForHandshake(sock2, 1000), true);
+  const sock2 = fakeSock();
+  setTimeout(() => sock2.ev.emit('connection.update', { qr: 'ref,key,key' }), 20);
+  assert.equal(await pairing.waitForHandshake(sock2, 2000), true);
+  assert.equal(pairing.isPairReady(sock2), true);
+});
+
+test('waitForHandshake resolves false immediately if the socket closes first', async (t) => {
+  if (!pairing) t.skip('requires auth/pairing.js');
+  const sock = fakeSock();
+  setTimeout(() => sock.ev.emit('connection.update', { connection: 'close' }), 10);
+  const start = Date.now();
+  assert.equal(await pairing.waitForHandshake(sock, 5000), false);
+  assert.ok(Date.now() - start < 1000);
 });
 
 test('waitForHandshake resolves true on connection open event', async (t) => {
@@ -72,15 +92,16 @@ test('waitForHandshake times out cleanly (false) with no proof', async (t) => {
   assert.equal(await pairing.waitForHandshake(null, 50), false, 'null socket is false, not a throw');
 });
 
-test('waitForHandshake falls back to true when the transport is open at timeout', async (t) => {
+test('an open transport alone is NOT enough (handshake may be unfinished)', async (t) => {
   if (!pairing) t.skip('requires auth/pairing.js');
   const sock = fakeSock({ ws: { isOpen: true } });
-  assert.equal(await pairing.waitForHandshake(sock, 50), true);
+  assert.equal(await pairing.waitForHandshake(sock, 50), false);
 });
 
 test('requestPairingCodeSafe returns the code for a valid number', async (t) => {
   if (!pairing) t.skip('requires auth/pairing.js');
-  const sock = fakeSock({ authState: { creds: { registrationId: 1 } } });
+  const sock = fakeSock();
+  pairing.markPairReady(sock);
   const res = await pairing.requestPairingCodeSafe(sock, '+254 712-345 678');
   assert.equal(res.ok, true);
   assert.equal(res.code, '1234-5678');
@@ -99,12 +120,12 @@ test('single-flight guard: second concurrent pairing call is rejected', async (t
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
   const sock = fakeSock({
-    authState: { creds: { registrationId: 1 } },
     requestPairingCode: async () => {
       await gate; // hold the first call open
       return '9999-8888';
     },
   });
+  pairing.markPairReady(sock);
   const first = pairing.requestPairingCodeSafe(sock, '254712345678');
   // Give the first call a tick to take the flight lock.
   await new Promise((r) => setTimeout(r, 10));
@@ -117,30 +138,48 @@ test('single-flight guard: second concurrent pairing call is rejected', async (t
   assert.equal(firstRes.code, '9999-8888');
 });
 
-test('requestPairingCodeSafe on a closed socket returns retryable:true', async (t) => {
+test('requestPairingCodeSafe never calls WhatsApp before the socket is ready', async (t) => {
   if (!pairing) t.skip('requires auth/pairing.js');
-  // ws closed AND no handshake proof (empty creds) — must fail fast,
-  // retryable, without ever calling requestPairingCode.
   let called = false;
   const sock = fakeSock({
-    authState: { creds: {} },
-    ws: { isOpen: false },
     requestPairingCode: async () => { called = true; return '0000-0000'; },
   });
-  const res = await pairing.requestPairingCodeSafe(sock, '254712345678');
+  const res = await pairing.requestPairingCodeSafe(sock, '254712345678', { handshakeTimeoutMs: 50 });
   assert.equal(res.ok, false);
   assert.equal(res.retryable, true);
-  assert.match(res.error, /Socket closed/i);
-  assert.equal(called, false, 'must not call requestPairingCode on a closed socket');
+  assert.match(res.error, /not ready/i);
+  assert.equal(called, false, 'must not call requestPairingCode before the first QR');
+});
+
+test('requestPairingCodeSafe waits for the first QR, then succeeds', async (t) => {
+  if (!pairing) t.skip('requires auth/pairing.js');
+  let called = false;
+  const sock = fakeSock({
+    requestPairingCode: async () => { called = true; return 'ABCD1234'; },
+  });
+  setTimeout(() => sock.ev.emit('connection.update', { qr: 'x' }), 30);
+  const res = await pairing.requestPairingCodeSafe(sock, '254712345678', { handshakeTimeoutMs: 2000 });
+  assert.equal(res.ok, true);
+  assert.equal(res.code, 'ABCD-1234');
+  assert.equal(called, true);
+});
+
+test('requestPairingCodeSafe rejects malformed numbers without calling WhatsApp', async (t) => {
+  if (!pairing) t.skip('requires auth/pairing.js');
+  const sock = fakeSock();
+  pairing.markPairReady(sock);
+  const res = await pairing.requestPairingCodeSafe(sock, '0712345');
+  assert.equal(res.ok, false);
+  assert.equal(res.retryable, false);
 });
 
 test('requestPairingCodeSafe classifies a Connection Closed failure as retryable', async (t) => {
   if (!pairing) t.skip('requires auth/pairing.js');
   const sock = fakeSock({
-    authState: { creds: { registrationId: 1 } },
     ws: { isOpen: true },
     requestPairingCode: async () => { throw new Error('Connection Closed'); },
   });
+  pairing.markPairReady(sock);
   const res = await pairing.requestPairingCodeSafe(sock, '254712345678');
   assert.equal(res.ok, false);
   assert.equal(res.retryable, true);
@@ -163,4 +202,13 @@ test('createPairingState defaults to the Chrome (Ubuntu) identity', (t) => {
   assert.equal(state.status, 'pending');
   assert.equal(state.code, null);
   assert.equal(pairing.createPairingState('Android (13)').identity, 'Android (13)');
+});
+
+test('formatCode / maskNumber / isValidNumber', (t) => {
+  if (!pairing) t.skip('requires auth/pairing.js');
+  assert.equal(pairing.formatCode('abcd1234'), 'ABCD-1234');
+  assert.equal(pairing.maskNumber('254712345678'), '+254•••••5678');
+  assert.equal(pairing.isValidNumber('254712345678'), true);
+  assert.equal(pairing.isValidNumber('12345'), false);
+  assert.equal(pairing.isValidNumber('0712345678'), false);
 });

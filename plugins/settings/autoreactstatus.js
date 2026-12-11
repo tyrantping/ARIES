@@ -24,6 +24,23 @@ async function setToggle(ctx, name, val) {
   } catch (_) {}
   return false;
 }
+/* Emoji config is a STRING, not a boolean — db.setToggle() coerces to
+ * true/false and would destroy it. It lives in the values store. */
+async function getValue(ctx, name, def) {
+  try {
+    if (ctx.db && typeof ctx.db.getValue === 'function') {
+      const v = await ctx.db.getValue(name, def);
+      return v === undefined ? def : v;
+    }
+  } catch (_) {}
+  return def;
+}
+async function setValue(ctx, name, val) {
+  try {
+    if (ctx.db && typeof ctx.db.setValue === 'function') { await ctx.db.setValue(name, val); return true; }
+  } catch (_) {}
+  return false;
+}
 
 module.exports = {
   name: 'autoreactstatus',
@@ -37,7 +54,7 @@ module.exports = {
       const arg = (args[0] || '').toLowerCase();
       if (arg !== 'on' && arg !== 'off') {
         const cur = await getToggle(ctx, 'autoreactstatus', false);
-        const emoji = await getToggle(ctx, 'autoreact_emoji', '❤️');
+        const emoji = await getValue(ctx, 'autoreact_emoji', '❤️');
         await ctx.reply(
           '💬 *Auto-react to status:* ' + (cur ? 'ON' : 'OFF') + '\n' +
           'Emoji: ' + emoji + '\n\n' +
@@ -50,8 +67,8 @@ module.exports = {
       const choice = (args[1] || '').trim();
       if (arg === 'on' && choice) {
         if (choice.toLowerCase() === 'random') {
-          await setToggle(ctx, 'autoreact_emoji', 'random');
-          await setToggle(ctx, 'autoreact_list', RANDOM_SET.join(','));
+          await setValue(ctx, 'autoreact_emoji', 'random');
+          await setValue(ctx, 'autoreact_list', RANDOM_SET.join(','));
           await ctx.reply('✅ Auto-react to status is now ON with a RANDOM emoji each time.');
         } else if (choice.includes(',')) {
           const list = choice.split(',').map((e) => e.trim()).filter(Boolean);
@@ -59,11 +76,11 @@ module.exports = {
             await ctx.reply('❌ Give at least one emoji, e.g. .autoreact on ❤️,🔥,😂');
             return;
           }
-          await setToggle(ctx, 'autoreact_emoji', 'list');
-          await setToggle(ctx, 'autoreact_list', list.join(','));
+          await setValue(ctx, 'autoreact_emoji', 'list');
+          await setValue(ctx, 'autoreact_list', list.join(','));
           await ctx.reply('✅ Auto-react to status is now ON, picking randomly from: ' + list.join(' '));
         } else {
-          await setToggle(ctx, 'autoreact_emoji', choice);
+          await setValue(ctx, 'autoreact_emoji', choice);
           await ctx.reply('✅ Auto-react to status is now ON with emoji: ' + choice);
         }
         return;

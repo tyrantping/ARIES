@@ -12,7 +12,7 @@ const TOGGLES = [
   { name: 'chatbot_group', def: false, label: 'Chatbot in groups' },
   { name: 'chatbot_private', def: false, label: 'Chatbot in private chats' },
   { name: 'outofview', def: false, label: 'Out-of-view status (delayed read)' },
-  { name: 'autoviewstatus', def: false, label: 'Auto-view status' },
+  { name: 'autoviewstatus', def: true, label: 'Auto-view status' },
   { name: 'autoreactstatus', def: false, label: 'Auto-react to status' },
   { name: 'autodeletestatus', def: false, label: 'Auto-delete own status' },
   { name: 'antidelete', def: false, label: 'Anti-delete' },
@@ -45,9 +45,15 @@ module.exports = {
       }
       // Extra stored values that are not simple on/off toggles.
       try {
-        if (ctx.db && typeof ctx.db.getToggle === 'function') {
-          const emoji = await ctx.db.getToggle('autoreact_emoji', '❤️');
-          lines.push('\nAuto-react emoji: ' + emoji);
+        if (ctx.db && typeof ctx.db.getValue === 'function') {
+          const emoji = await ctx.db.getValue('autoreact_emoji', '❤️');
+          lines.push('Auto-react emoji: ' + emoji);
+        }
+      } catch (_) {}
+      try {
+        if (ctx.db && typeof ctx.db.getValue === 'function') {
+          const appearance = await ctx.db.getValue('menuAppearance', 2);
+          lines.push('Menu appearance: ' + appearance + (appearance === 2 ? ' (Rich HTML)' : ' (text)') + '  — change with .menuappearance 1|2');
         }
       } catch (_) {}
       lines.push('\nChange a setting with its own command, e.g. .autoview on');

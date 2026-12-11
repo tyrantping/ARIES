@@ -12,17 +12,15 @@
 const vm = require('vm');
 
 function isOwner(ctx) {
-  const owners = [];
-  const cfg = ctx.config || {};
-  if (cfg.OWNER_NUMBER) owners.push(String(cfg.OWNER_NUMBER));
-  if (cfg.OWNER_NUMBERS) owners.push(...[].concat(cfg.OWNER_NUMBERS));
-  if (process.env.OWNER_NUMBER) owners.push(process.env.OWNER_NUMBER);
-  if (!owners.length) return false;
-  const sender = String(ctx.sender || '').replace(/[^0-9]/g, '');
-  return owners.some((o) => {
-    const n = String(o).replace(/[^0-9]/g, '');
-    return n && (sender === n || sender.endsWith(n));
-  });
+  // 1.0.4: use the shared owner check (lib/permissions.js) — it knows the
+  // auto-detected owner (digits + LID) and the live socket identity. The
+  // old local version only read env OWNER_NUMBER, so the auto-detected
+  // owner was denied here even though the command handler let them in.
+  try {
+    const permissions = require('../../../lib/permissions');
+    if (permissions.isOwner(ctx.sender, ctx.config || {}, ctx.db, ctx.sock)) return true;
+  } catch (_) {}
+  return false;
 }
 
 const _mem = new Map();

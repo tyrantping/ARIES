@@ -16,7 +16,9 @@
  *   - if the media was unavailable, notifies the owner plainly:
  *     "the media payload was unavailable — WhatsApp withholds view-once
  *     media from web-class linked devices and it cannot be recovered
- *     by code".
+ *     by code" — plus a second-chance hint to try .vv on the quoted
+ *     message, which sometimes works when WhatsApp still has the
+ *     payload.
  *
  * event shape: { chatId, sender, messageId, mediaBuffer?, mimetype?,
  *   mediaType?: 'image'|'video'|'audio', caption? }
@@ -36,6 +38,13 @@ async function setToggle(ctx, name, val) {
 }
 
 function ownerJid(ctx) {
+  // Effective owner: env OWNER_NUMBER wins, else the auto-detected
+  // linked account stored in the DB.
+  try {
+    const { resolveEffectiveOwnerJid } = require('../../auth/owner');
+    const jid = resolveEffectiveOwnerJid(ctx.config || {}, ctx.db);
+    if (jid) return jid;
+  } catch (_) {}
   const cfg = ctx.config || {};
   const num = String(cfg.OWNER_NUMBER || process.env.OWNER_NUMBER || '').replace(/[^0-9]/g, '');
   return num ? num + '@s.whatsapp.net' : null;
@@ -43,6 +52,12 @@ function ownerJid(ctx) {
 
 const UNAVAILABLE_LINE =
   'The media payload was unavailable — WhatsApp withholds view-once media from web-class linked devices and it cannot be recovered by code.';
+
+// Second chance: .vv downloads directly from the quoted message and
+// sometimes works when WhatsApp still has the payload (a chance, not a
+// guarantee — the honest limit above still applies).
+const VV_HINT =
+  'Try replying .vv to the view-once message — it downloads directly from the quoted message and sometimes works when WhatsApp still has the payload.';
 
 /**
  * Called by index.js when the owner replies/reacts to a view-once message.
@@ -52,7 +67,7 @@ const UNAVAILABLE_LINE =
  */
 async function handleViewOnceEvent(ctx, event) {
   try {
-    if (!(await getToggle(ctx, 'viewoncewatch', false))) return 'off';
+    if (!(await getToggle(ctx, 'viewoncewatch', true))) return 'off';
     const owner = ownerJid(ctx);
     if (!owner) return 'error';
     const chatId = (event && event.chatId) || ctx.chatId;
@@ -74,7 +89,7 @@ async function handleViewOnceEvent(ctx, event) {
     }
     await ctx.sock.sendMessage(owner, {
       text:
-        '👁️ *View-once watch:* you replied/reacted to a view-once message in ' + (chatId || 'a chat') + ', but it could not be recovered.\n\n' + UNAVAILABLE_LINE,
+        '👁️ *View-once watch:* you replied/reacted to a view-once message in ' + (chatId || 'a chat') + ', but it could not be recovered.\n\n' + UNAVAILABLE_LINE + '\n\n' + VV_HINT,
     });
     return 'unavailable';
   } catch (_) {
@@ -92,7 +107,7 @@ const plugin = {
     try {
       const arg = ((ctx.args && ctx.args[0]) || '').toLowerCase();
       if (arg !== 'on' && arg !== 'off') {
-        const cur = await getToggle(ctx, 'viewoncewatch', false);
+        const cur = await getToggle(ctx, 'viewoncewatch', true);
         await ctx.reply(
           '👁️ *View-once watch:* ' + (cur ? 'ON' : 'OFF') + '\n\n' +
           'Usage: .viewoncewatch on|off\n\n' +

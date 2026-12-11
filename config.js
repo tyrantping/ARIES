@@ -11,6 +11,10 @@
  *   when PORT is unset), PAIRING_METHOD (code|qr, default code),
  *   AI_PROVIDER, AI_API_KEY, AI_MODEL, AI_BASE_URL, MAX_DOWNLOAD_MB,
  *   EVOLVE_CHECK_INTERVAL_HOURS, WA_BROWSER (web|android), LOG_LEVEL
+ *   UPDATE_REPO ("owner/repo" — GitHub source for .update; defaults
+ *   to tyrantping/ARIES when neither UPDATE_REPO nor UPDATE_URL is set),
+ *   UPDATE_URL (direct zip URL — alternative .update source, wins over
+ *   UPDATE_REPO). See UPDATE_SETUP.md.
  */
 
 function parseIntEnv(value, fallback) {
@@ -42,6 +46,13 @@ function buildConfig(env) {
     EVOLVE_CHECK_INTERVAL_HOURS: parseIntEnv(e.EVOLVE_CHECK_INTERVAL_HOURS, 24),
     WA_BROWSER: (e.WA_BROWSER || 'web').trim().toLowerCase(),
     LOG_LEVEL: (e.LOG_LEVEL || 'info').trim().toLowerCase(),
+    // Self-update source for .update / .checkupdate (see UPDATE_SETUP.md).
+    // UPDATE_URL (direct zip) wins over UPDATE_REPO ("owner/repo").
+    // When neither is set, the bot defaults to the owner's repo
+    // tyrantping/ARIES, so .update works out of the box; any env value
+    // wins over the default.
+    UPDATE_URL: (e.UPDATE_URL || '').trim(),
+    UPDATE_REPO: (e.UPDATE_REPO || '').trim() || 'tyrantping/ARIES',
   };
 }
 
@@ -59,7 +70,7 @@ function validateConfig(cfg, opts) {
 
   if (!c.OWNER_NUMBER) {
     warnings.push(
-      'OWNER_NUMBER is not set — owner-only features are disabled until it is configured.'
+      'OWNER_NUMBER is not set — the owner will be auto-detected from the linked WhatsApp account when it connects.'
     );
   }
   if (!['web', 'android'].includes(c.WA_BROWSER)) {

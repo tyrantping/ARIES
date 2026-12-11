@@ -91,7 +91,7 @@ test('/health works without auth and leaks nothing', async () => {
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(body.status, 'ok');
-  assert.equal(body.version, '1.0.1');
+  assert.equal(body.version, '1.0.6');
   assert.ok(!JSON.stringify(body).toLowerCase().includes('password'));
 });
 

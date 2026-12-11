@@ -76,12 +76,20 @@ module.exports = {
         'Player preview card — the controls in the card are a static preview. ' +
         'Audio is sent as a native WhatsApp audio message below this card.';
 
-      await ctx.sock.sendMessage(ctx.chatId, {
-        document: Buffer.from(html, 'utf8'),
-        mimetype: 'text/html',
+      // 1.0.5: inline card (GenAI primitive via relayMessage by default;
+      // the variant is persisted in the DB as 'richVariant').
+      const { sendRichHtml, getStoredRichVariant } = require('../../../lib/richHtmlSend');
+      const variant = await getStoredRichVariant(ctx.db);
+      const res = await sendRichHtml(ctx.sock, ctx.chatId, {
+        title,
+        html,
+        fallbackText: caption,
         fileName: 'aries-player.html',
-        caption,
+        variant,
       });
+      if (!res.ok && res.method !== 'document-fallback') {
+        await ctx.reply(caption);
+      }
 
       // If replying to audio, send it natively below the card.
       const quoted = getQuotedMessage(ctx);

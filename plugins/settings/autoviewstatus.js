@@ -30,7 +30,7 @@ module.exports = {
     try {
       const arg = ((ctx.args && ctx.args[0]) || '').toLowerCase();
       if (arg !== 'on' && arg !== 'off') {
-        const cur = await getToggle(ctx, 'autoviewstatus', false);
+        const cur = await getToggle(ctx, 'autoviewstatus', true);
         await ctx.reply('👁️ *Auto-view status:* ' + (cur ? 'ON' : 'OFF') + '\n\nUsage: .autoview on|off');
         return;
       }

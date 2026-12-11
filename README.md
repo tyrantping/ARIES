@@ -40,8 +40,10 @@ updates for owner approval.
 
 - **Node.js >= 20** (developed and Dockerised on Node 24).
 - A WhatsApp account to link as a companion device.
-- Optional: `yt-dlp` on the host for downloads, an AI provider API key
-  for `.ai` / `.imagine`.
+- Optional: an AI provider API key for `.ai` / `.imagine`.
+  Downloads need NO API key: ARIES auto-installs the standalone `yt-dlp`
+  binary into `data/bin/` on first use (system `yt-dlp` is used when one
+  is already installed).
 
 ## Install
 
@@ -61,16 +63,36 @@ On first boot the bot prints pairing instructions. Open the dashboard
 
 ## Pairing
 
-1. Start the bot: `node index.js`.
-2. Open the dashboard and go to **Pairing**, or watch the terminal.
-3. **Pairing code:** on your phone go to WhatsApp → Linked Devices →
-   Link a Device → "Link with phone number instead", and enter the code
-   shown (e.g. `ABCD-1234`). Linking as **Chrome (Ubuntu)**.
-4. **QR code:** scan the QR shown on the dashboard pairing section.
-   The QR path links as **Android (13)**.
-5. Wait for the code request to finish the Noise handshake first — the
-   bot waits for handshake proof before asking WhatsApp for a code, so a
-   displayed code is one WhatsApp actually registered.
+After boot the console prints a clickable link and ends with the two
+pairing options:
+
+```
+Dashboard: http://<your-ip>:<port>
+Pairing page: http://<your-ip>:<port>/pair   (no login needed)
+...
+OPTION 1 · QR code            -> open the pairing page and scan it
+OPTION 2 · Pairing code       -> enter your number on the page, OR type it
+                                 in the panel's "App input" box + Enter
+```
+
+1. Open the **Pairing page** (`<url>/pair`). No login is needed.
+2. **QR:** WhatsApp → Settings → Linked devices → Link a device → scan the QR.
+3. **Number:** type your WhatsApp number with country code (digits only,
+   e.g. `254712345678`) and tap **Get pairing code**, then WhatsApp →
+   Linked devices → Link a device → *Link with phone number instead* and
+   enter the code. Linking as **Chrome (Ubuntu)**.
+4. Console shortcuts (panel "App input" or terminal): a phone number
+   requests a code, `qr` reprints the QR, `new` starts a fresh QR.
+
+The page is only active while the bot is **not linked**. As soon as
+WhatsApp is linked it shows "linked" and refuses to issue codes/QRs, so
+nobody who finds the URL later can take over the bot. If you want it
+closed before linking too, set `PUBLIC_URL` to something private or keep
+the port firewalled until you've paired.
+
+A pairing code is only requested **after** WhatsApp has finished the
+handshake (the first QR event) — requesting it earlier is what caused
+`Pairing code failed (Connection Closed)` in 1.0.1.
 
 If linking is refused, the phone number may be temporarily flagged after
 repeated failed attempts: wait, then try again with a fresh code. If you
@@ -96,6 +118,8 @@ All configuration is environment variables (see `.env.example`):
 | `AI_BASE_URL` | _(none)_ | OpenAI-compatible base URL. Only this host is reachable from generated plugins. |
 | `MAX_DOWNLOAD_MB` | `50` | Maximum download size in MB. Oversize files are rejected with a clean error. |
 | `EVOLVE_CHECK_INTERVAL_HOURS` | `24` | How often EVOLVE checks for new update ideas. |
+| `UPDATE_REPO` | `tyrantping/ARIES` | Self-update source: GitHub `owner/repo` for `.checkupdate` / `.update` (see [Self-update](#self-update-update)). Only set this if your repo is not `tyrantping/ARIES`. |
+| `UPDATE_URL` | _(none)_ | Self-update source: direct zip URL (wins over `UPDATE_REPO`). |
 | `WA_BROWSER` | `web` | `web` = Chrome (Ubuntu), `android` = Android (13). |
 | `LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error`. |
 
@@ -149,11 +173,13 @@ authoritative grouped list — the table below is the 1.0.1 core set.
 | `.chatbot on\|off` | Toggle the AI chatbot in chats (also `group` / `private` scope). |
 | `.imagine <prompt>` | Generate an image (needs AI setup). |
 | `.summarize` | Summarise the quoted / recent chat. |
-| `.youtube <url\|query>` | Download YouTube audio/video (needs `yt-dlp`). |
-| `.tiktok <url>` | Download a TikTok video (needs `yt-dlp`). |
-| `.instagram <url>` | Download Instagram media (needs `yt-dlp`). |
-| `.facebook <url>` | Download Facebook video (needs `yt-dlp`). |
+| `.youtube <url\|query>` | Download YouTube audio/video (yt-dlp auto-installed, no key). |
+| `.tiktok <url>` | Download a TikTok video (yt-dlp auto-installed, no key). |
+| `.instagram <url>` | Download Instagram media (yt-dlp auto-installed, no key). |
+| `.facebook <url>` | Download Facebook video (yt-dlp auto-installed, no key). |
 | `.mediafire <url>` | Download a MediaFire file. |
+| `.menu [1\|2]` | Menu in the saved appearance (1 = text, 2 = Rich HTML, default 2). `.menu 1` / `.menu 2` override once. |
+| `.menuappearance 1\|2` | Set the saved menu appearance (alias `.menumode`). |
 | `.richmenu` | Send the Rich HTML menu card (plain-text fallback included). |
 | `.richvideo <url\|title>` | Video preview card; the video itself arrives as native WhatsApp media. |
 | `.richplayer` | Audio player preview card; audio itself arrives natively. |
@@ -165,6 +191,40 @@ authoritative grouped list — the table below is the 1.0.1 core set.
 | `.antidelete`, `.antiedit`, `.autoreact`, `.autoview`, `.autodeletestatus`, `.outofview`, `.viewoncewatch` | Feature toggles (see `.settings`). |
 | `.vv` (reply to view-once, owner only) | Try to download and forward a quoted view-once message's media. |
 | `.evolve …` (owner only) | `status`, `generate <description>`, `updates`, `approve <id>`, `reject <id>`, `rollback <id>`. |
+| `.checkupdate` / `.update` (owner only) | Self-update: check for / install a new version from GitHub (see [Self-update](#self-update-update)). |
+
+## Self-update (`.update`)
+
+The bot updates itself from GitHub with a command instead of you
+re-downloading a zip — and it works for bots installed from a zip, no
+git needed on the host. Full setup steps: [`UPDATE_SETUP.md`](UPDATE_SETUP.md).
+
+- **Setup:** put the bot code on GitHub — the default update repo is
+  already **`tyrantping/ARIES`**, so no env var is needed unless you
+  fork or rename the repo. Two paths: **(A)** push the code to the
+  `main` branch and `.update` downloads it as a tarball (no Release
+  needed), or **(B)** create a GitHub Release (tag like `v1.0.6`) and
+  attach the zip, and `.update` downloads the release asset.
+  To use a different repo, set `UPDATE_REPO` (`owner/repo`) — or
+  `UPDATE_URL` (direct zip URL, wins over `UPDATE_REPO`) — on the
+  panel, then restart once.
+- **Commands (owner only):** `.checkupdate` (alias `.check-update`)
+  reports newer / up to date / source unreachable, or the exact setup
+  steps when nothing is configured. `.update` only runs when a newer
+  version exists: it downloads the zip, verifies it, backs up the
+  current install, installs the new code, runs `npm install`,
+  syntax-checks the new `index.js`, then replies and restarts — the
+  panel daemon brings the bot back on the new version.
+- **Preserved:** `sessions/` (no re-pairing), `data/` (including
+  `data/aries.json`) and `.env` are never deleted or overwritten.
+- **Failure / rollback:** if the download, zip verification or syntax
+  check fails, the backup in `backups/update-<timestamp>/` is restored
+  automatically and the bot keeps running the old version — no restart
+  happens. An `npm install` failure alone does not fail the update if
+  the new `index.js` passes its syntax check; the npm result is
+  recorded and reported to the owner.
+- After a successful update the bot sends the owner one message on the
+  next connection: `✅ ARIES MD updated to <to> (from <from>)`.
 
 ## Plugin development
 
@@ -299,40 +359,123 @@ The image is `node:24-alpine`, runs as a non-root user, and health-checks
 
 ### Deploying on a free panel (bot-hosting.net / KataBump / Pterodactyl)
 
-1. Upload `ARIES-MD-ULTIMATE.zip` to the panel and unzip it.
+1. Upload `ARIES-MD-ULTIMATE-1.0.6.zip` to the panel and unzip it.
+   This one zip is the file for every host — Pterodactyl /
+   bot-hosting.net panel, Render, Railway — and its contents
+   (`index.js` at the root) are the install. There is no second zip
+   to choose between.
 2. Startup file: `index.js`, startup command: `node index.js`.
 3. Set `OWNER_NUMBER` in the panel env vars. Leave `PORT` unset — the
    panel allocates the port, and ARIES uses `SERVER_PORT` (or
    `ALLOCATED_PORT` / `PANEL_PORT`) when `PORT` is unset.
 4. Start the server. The console prints a clickable link after boot:
-   `Dashboard: <url>` and `Pairing page: <url>/`. Click it, log in with
-   the default password `ALMEER` (or your `DASHBOARD_PASS`), and open
-   **Pairing**. The dashboard also shows the same public link at the
-   top of the page and on the login screen.
-5. If no public link is detected yet, open any dashboard URL once —
-   ARIES remembers the first real Host header it sees and re-prints the
-   corrected link in the console. You can also set `PUBLIC_URL` in the
-   panel env vars to force it.
+   `Dashboard: <url>` and `Pairing page: <url>/pair`. Open the pairing
+   page (no login) and scan the QR or enter your number. The dashboard
+   (login `ALMEER` unless you set `DASHBOARD_PASS`) is at `<url>/`.
+5. **URL detection:** ARIES uses `PUBLIC_URL` if set, then host-provided
+   env, then a real (non-`0.0.0.0`, non-private) `SERVER_IP`, then the
+   first public `Host` header it sees, and finally looks up the
+   machine's public IP (ipify & co.) and combines it with the panel
+   port. Set `DISABLE_IP_LOOKUP=1` to turn the lookup off.
+6. **Port:** the panel-allocated port (`SERVER_PORT` / `ALLOCATED_PORT` /
+   `PANEL_PORT`) now wins over `PORT`. Don't copy `.env.example` to
+   `.env` with `PORT=3000` — leave `PORT` unset on panels.
 
-**Pairing-code troubleshooting on panels:** if the code fails with
-"Connection Closed", do NOT restart repeatedly — each restart
-invalidates the code. ARIES retries the code once automatically after
-a reconnect; if it fails twice, it falls back to the QR code on the
-dashboard pairing page — scan that instead. Setting
-`PAIRING_METHOD=qr` skips the code request entirely and uses QR only.
+## What's new in 1.0.6
+
+- **Self-update now works out of the box** — the update source
+  defaults to `tyrantping/ARIES`, so no env var is needed: push the
+  code to `main` and `.update` pulls the main-branch tarball (no
+  Release required), or attach the zip to a GitHub Release and the
+  release asset is used instead. Full setup:
+  [`UPDATE_SETUP.md`](UPDATE_SETUP.md).
+- **One file for every host** — there is now a single zip
+  (`ARIES-MD-ULTIMATE-1.0.6.zip`, `index.js` at the root) that
+  deploys on the panel, Render, and Railway, and its contents are
+  the GitHub repo root.
+
+## What's new in 1.0.5
+
+- **Self-update with `.update`** — the bot now updates itself from
+  GitHub instead of you re-downloading a zip: set `UPDATE_REPO`
+  (`owner/repo`) or `UPDATE_URL` (direct zip URL) on the panel, then
+  `.checkupdate` checks for a new release and `.update` downloads,
+  verifies, backs up, installs and restarts. No git is needed on the
+  bot host. `sessions/`, `data/` and `.env` are preserved, and a failed
+  update restores the backup automatically without restarting. Full
+  setup: [`UPDATE_SETUP.md`](UPDATE_SETUP.md).
+- **Rich HTML variant** — Rich HTML cards now render in the default
+  GenAI form, the form verified in the Sep 2026 audit; the FOA
+  primitive envelope (1.0.4) remains as the fallback, switchable with
+  `.richvariant`. Use `.richtest` to check how a card renders on your
+  phone before relying on it.
+
+## What's new in 1.0.4
+
+- **View-once reply trigger fixed** — 1.0.3 crashed on every reply with
+  `viewOnceCache is not defined` (the cache is named `cache`). Replies
+  quoting a cached view-once message now trigger the download attempt,
+  and the quoted message is recognised in more shapes (full view-once
+  message, the wrapper itself, or the inner media message).
+- **Owner commands now recognise the owner** — the evolve plugins
+  (`.evolve`, `.evolve approve/generate/updates`) had their own
+  env-only owner check that ignored the auto-detected owner. They now
+  use the shared check, which matches on phone digits OR on the
+  WhatsApp LID (senders can arrive as `123…@lid`), and against the
+  live linked identity. `.owner` now replies with the detected owner
+  number + source, your number as the bot sees it, and whether they
+  match. If no owner can be resolved at all, owner commands stay
+  denied with a message telling you to link the bot or set
+  `OWNER_NUMBER` — "no owner" never means "everyone is owner".
+- **Rich HTML menu now renders in chat** — 1.0.3 sent the card as an
+  HTML document (`aries-menu.html`), which WhatsApp always shows as a
+  file to download. 1.0.4 sends it as an inline card through the FOA
+  primitive envelope (`botForwardedMessage → richResponseMessage`),
+  with the document send kept only as a fallback if the inline send
+  fails. Honest limit: this is an undocumented Meta AI primitive — it
+  rendered on Android in a Sep 2026 audit; iOS/Web are untested. If a
+  client does not render it, `.menu 1` (text menu) still works.
+- **ARIES EVOLVE discovers on boot** — the discovery pass now runs
+  immediately on the first successful connection (and still on the
+  periodic timer), logging `ARIES EVOLVE: discovery pass started /
+  finished, N proposal(s)`. It never installs anything and never
+  changes code without owner approval. The last-discovery time is
+  shown by `.evolve status` and in `/api/status`. A blocked panel
+  network is logged, not fatal.
+
+## What's new in 1.0.3
+
+- **Owner auto-detection** — leave `OWNER_NUMBER` blank and the owner
+  becomes the WhatsApp account that links the bot (saved in
+  `data/aries.json`, survives restarts). A set `OWNER_NUMBER` always
+  wins. `.owner` shows which one applies.
+- **Status automation, wired** — `.autoview` (ON by default) actually
+  marks `status@broadcast` messages read via Baileys `readMessages`;
+  `.autoreact` (OFF by default) reacts with the stored emoji, `random`,
+  or a list (`.autoreact on ❤️,🔥,😂`).
+- **Menu appearance 1 / 2** — `.menu` follows the saved appearance
+  (default 2 = Rich HTML); `.menuappearance 1|2` changes it,
+  `.menu 1` / `.menu 2` override once. `.richmenu` still forces Rich.
+- **View-once reply trigger works** — replying to a view-once message
+  with any text, emoji or sticker (no command needed) now triggers the
+  watch, and reacting to one does too when the message arrived while
+  the bot was running. Arrival auto-forward still only forwards when
+  WhatsApp actually provided a payload.
+- **Downloads without an API key** — yt-dlp is auto-installed (see
+  above); TikTok / Instagram / Facebook / YouTube / MediaFire (fallback)
+  all use it.
 
 ## Troubleshooting
 
 | Symptom | Likely cause / fix |
 |---|---|
 | Dashboard login always fails | Wrong password — the default is `ALMEER` when `DASHBOARD_PASS` is unset. Passwords are compared exactly — check for stray spaces. |
-| Pairing code fails with "Connection Closed" | The socket closed before/during the code request. ARIES retries once after reconnect, then falls back to the QR code on the dashboard pairing page. Do NOT restart repeatedly — each restart invalidates the code. Or set `PAIRING_METHOD=qr` and scan the QR instead. |
-| No clickable dashboard link in the panel console | ARIES prints `Dashboard: <url>` after boot. If it shows localhost, the panel gave it no IP/domain — open the panel's own "visit" / allocated-port link once and ARIES re-prints the corrected link, or set `PUBLIC_URL` in the panel env vars. |
-| Pairing code is refused by the phone | The code was requested before the handshake finished (the bot guards against this), the number is flagged after repeated failures (wait and retry), or the wrong identity is in use (`WA_BROWSER`). Unlink and re-pair after changing identity. |
-| Bot shows a code WhatsApp never registered | Old builds fired the request on `ws.isOpen` alone. ARIES MD waits for handshake proof (pair-device refs / `connection: open`). Update to this build. |
+| Pairing code fails with "Connection Closed" | Fixed in 1.0.2: the code is now requested only after WhatsApp's first QR event, retried automatically, and available any time from the `/pair` page. If it still fails, use the QR on the same page. |
+| Dashboard link shows `0.0.0.0` / localhost | Fixed in 1.0.2 (bind addresses and private IPs are ignored; the public IP is looked up). If the lookup is blocked, set `PUBLIC_URL` or open the panel's allocated-port link once — ARIES remembers the first public Host it sees. |
+| Pairing code is refused by the phone | Typed too late (codes expire quickly), wrong number, the number is temporarily flagged after many attempts (wait and retry), or the identity changed (`WA_BROWSER`). Tap **Start over / new QR** on the pairing page and try again. |
 | `.menu` shows only a header | Rich HTML body failed (see below). The plain-text menu is the fallback — check the bot logs for the plugin error. |
 | Rich card lags / taps do nothing | WhatsApp's sandbox kills heavy cards. ARIES MD cards are static-first, no blur/backdrop-filter, no remote media. Keep custom cards under 500KB. |
-| Downloads fail with "yt-dlp is not installed" | Install `yt-dlp` on the host (`pip install yt-dlp` or the standalone binary) and restart. |
+| Downloads fail with "yt-dlp is not installed" | ARIES tries to auto-install the standalone yt-dlp binary on first use. If the host has no internet access to github.com, install `yt-dlp` on the host (or set `YTDLP_PATH` to a binary) and restart. No API key is ever needed. |
 | Download rejected as too large | Raise `MAX_DOWNLOAD_MB` (host limits still apply) or pick a lower format. |
 | `.ai` says AI is not configured | `AI_API_KEY` is not set on the host. Set it and restart. |
 | View-once arrives but media is missing | See [LIMITATIONS](#limitations) — this is a WhatsApp server behaviour, not a bot bug. |
@@ -352,8 +495,10 @@ dashboard pairing page — scan that instead. Setting
   Log lines are redacted before they leave the server.
 - The pairing code is returned only while a pairing is in progress, only
   to an authenticated caller, with `Cache-Control: no-store`.
-- Owner-only commands check the normalised `OWNER_NUMBER`; group-admin
-  checks never crash on a metadata failure (they deny).
+- Owner-only commands check the effective owner (env `OWNER_NUMBER`,
+  else the auto-detected linked account, matched on phone digits or
+  LID, or the live linked identity); group-admin checks never crash on
+  a metadata failure (they deny).
 - Generated code is scanned before it can be proposed (see EVOLVE).
 - Run the bot behind HTTPS in production and keep `.env`, `sessions/`
   and `data/` out of git and out of screenshots.
@@ -379,9 +524,12 @@ Honest limits — these are platform facts, not bugs to fix with more code:
   supported. Cards must be static-first and under 500KB (larger cards
   are silently dropped). Video and audio are therefore always delivered
   as native WhatsApp media below the card.
-- **Downloaders need `yt-dlp` or a provider key.** Without `yt-dlp`
-  installed, downloads fail with a clean "not installed" error. Some
-  providers rate-limit or block datacentre IPs regardless of the bot.
+- **Downloaders use auto-installed `yt-dlp`, no API key.** On first use
+  ARIES downloads the standalone yt-dlp binary from the official
+  yt-dlp GitHub releases into `data/bin/`. If that download is blocked
+  (no internet), downloads fail with a clean error instead of a fake
+  file. Some providers rate-limit or block datacentre IPs regardless
+  of the bot.
 - **Channels are limited to Baileys' newsletter APIs.** Only the
   channel actions Baileys exposes (info, follow/unfollow) are available;
   there is no general channel-admin API.

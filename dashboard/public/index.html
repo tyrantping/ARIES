@@ -50,7 +50,8 @@
       <img id="pairQr" alt="Pairing QR code">
     </div>
     <p class="error" id="pairError" hidden></p>
-    <p class="muted small">The pairing code is only shown while a pairing is in progress, and only to a logged-in admin. Codes expire — if linking fails, restart the bot for a fresh code.</p>
+    <p class="small"><a href="/pair" target="_blank" rel="noopener">Open the full pairing page (QR + number option) →</a></p>
+    <p class="muted small">Codes and QRs are only shown while the bot is not linked. Codes expire quickly — use “Start over” on the pairing page for a fresh QR.</p>
     <button id="refreshPairBtn" class="btn" type="button">Refresh pairing</button>
   </section>
 
@@ -146,6 +147,7 @@
     <button class="btn btn-primary" type="submit">Login</button>
     <p class="muted small">Public link: <a id="publicUrlLink" href="#" target="_blank" rel="noopener">—</a></p>
     <p class="muted small" id="publicUrlText">Detecting public URL…</p>
+    <p class="small"><a href="/pair">Link WhatsApp (no login needed) →</a></p>
   </form>
 </section>
 

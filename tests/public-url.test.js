@@ -13,6 +13,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
+  resolvePublicUrlAsync,
+  detectPublicIp,
+  isPrivateIp,
   resolvePublicUrl,
   detectPanelPort,
   resolvedPort,
@@ -69,7 +72,9 @@ test('PORT=0 (ephemeral) is preserved, not replaced by 3000', () => {
 test('SERVER_PORT is used as the port when PORT is unset', () => {
   assert.equal(detectPanelPort({ SERVER_PORT: '4000' }), 4000);
   assert.equal(detectPanelPort({ PORT: '', SERVER_PORT: '4000' }), 4000);
-  assert.equal(detectPanelPort({ PORT: '3000', SERVER_PORT: '4000' }), 3000);
+  // Panel-allocated port wins over a PORT copied in from .env.example.
+  assert.equal(detectPanelPort({ PORT: '3000', SERVER_PORT: '4000' }), 4000);
+  assert.equal(detectPanelPort({ PORT: '3000' }), 3000);
   assert.equal(resolvedPort({ SERVER_PORT: '4000' }), 4000);
   assert.equal(resolvedPort({}), 3000);
   const r = resolvePublicUrl({ SERVER_PORT: '4000' }, undefined);
@@ -113,4 +118,46 @@ test('lanIp / isLoopbackHost helpers behave', () => {
   assert.equal(isLoopbackHost(''), true);
   const lan = lanIp();
   assert.ok(lan === null || /^(\d+\.){3}\d+$/.test(lan), 'lanIp is null or an IPv4 address');
+});
+
+test('SERVER_IP=0.0.0.0 / loopback / private is ignored (Pterodactyl bind address)', () => {
+  for (const ip of ['0.0.0.0', '127.0.0.1', '172.18.133.5', '192.168.1.4', '10.0.0.2']) {
+    const r = resolvePublicUrl({ SERVER_IP: ip, SERVER_PORT: '8123' }, undefined);
+    assert.notEqual(r.source, 'SERVER_IP', `${ip} must not be used`);
+    assert.ok(!r.url.includes('0.0.0.0'));
+  }
+  assert.equal(isPrivateIp('172.18.133.5'), true);
+  assert.equal(isPrivateIp('103.12.34.56'), false);
+});
+
+test('a private LAN Host header is not treated as the public URL', () => {
+  const r = resolvePublicUrl({}, 3000, fakeReq('172.18.133.5:3000', 'http'));
+  assert.notEqual(r.source, 'request-host');
+});
+
+test('resolvePublicUrlAsync falls back to the looked-up public IP + panel port', async () => {
+  const r = await resolvePublicUrlAsync(
+    { SERVER_IP: '0.0.0.0', SERVER_PORT: '8123' }, undefined, undefined,
+    { fetchText: async () => '203.0.113.9\n', force: true }
+  );
+  assert.equal(r.url, 'http://203.0.113.9:8123');
+  assert.equal(r.source, 'public-ip');
+});
+
+test('resolvePublicUrlAsync keeps explicit PUBLIC_URL and never hits the network', async () => {
+  let called = false;
+  const r = await resolvePublicUrlAsync(
+    { PUBLIC_URL: 'https://bot.example.com' }, 3000, undefined,
+    { fetchText: async () => { called = true; return '203.0.113.9'; } }
+  );
+  assert.equal(r.url, 'https://bot.example.com');
+  assert.equal(called, false);
+});
+
+test('detectPublicIp tries the next service and rejects junk / private answers', async () => {
+  const answers = ['<html>nope</html>', '10.0.0.5', '198.51.100.7'];
+  let i = 0;
+  const ip = await detectPublicIp({ env: {}, force: true, fetchText: async () => answers[i++] });
+  assert.equal(ip, '198.51.100.7');
+  assert.equal(await detectPublicIp({ env: { DISABLE_IP_LOOKUP: '1' }, force: true, fetchText: async () => '1.2.3.4' }), null);
 });

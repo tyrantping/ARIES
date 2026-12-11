@@ -1,7 +1,7 @@
 'use strict';
 /**
  * ARIES MD — .facebook <url> / .fb
- * Downloads a Facebook video via yt-dlp (must be installed on the host).
+ * Downloads a Facebook video via yt-dlp (auto-installed by the bot when missing).
  * Host allowlist, MAX_DOWNLOAD_MB enforcement, real native media on
  * success, honest error otherwise. Never returns a fake file.
  */
@@ -26,8 +26,14 @@ function run(cmd, args, timeoutMs) {
 }
 
 async function hasYtDlp() {
-  try { await run('yt-dlp', ['--version'], 15000); return true; } catch (_) { return false; }
+  try {
+    const { ensureYtDlp } = require('../../../lib/ytdlp');
+    const res = await ensureYtDlp();
+    if (res.ok) { global.__ariesYtDlpPath = res.path; return true; }
+    return false;
+  } catch (_) { return false; }
 }
+function ytDlpBin() { return global.__ariesYtDlpPath || 'yt-dlp'; }
 
 function maxMb(ctx) {
   const v = Number((ctx.config && ctx.config.MAX_DOWNLOAD_MB) || process.env.MAX_DOWNLOAD_MB || 50);
@@ -56,7 +62,7 @@ module.exports = {
         return;
       }
       if (!(await hasYtDlp())) {
-        await ctx.reply('❌ yt-dlp is not installed on this host — install it or set FACEBOOK_API_KEY. I cannot download Facebook video without it.');
+        await ctx.reply('❌ yt-dlp is not installed on this host — I tried to install it automatically and could not — check the bot logs, or install yt-dlp on the host. No API key is needed.');
         return;
       }
       const limit = maxMb(ctx);
@@ -64,7 +70,7 @@ module.exports = {
       const outTpl = path.join(tmpDir, 'media.%(ext)s');
       await ctx.reply('⬇️ Downloading from Facebook…');
       try {
-        await run('yt-dlp', [
+        await run(ytDlpBin(), [
           '--no-playlist', '--no-warnings',
           '-f', 'best[filesize<' + limit + 'M]/best',
           '--max-filesize', limit + 'M',

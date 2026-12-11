@@ -7,10 +7,13 @@
  * by another part of the build); if it is missing, a small static-first
  * HTML card is built inline here so the command still works.
  *
- * The card is sent as an HTML document message with the plain-text menu
- * as its caption, so the menu is readable even where the HTML is not
- * rendered. Static-first: no network calls, no storage, no fetch inside
- * the card — it must render even if all scripts fail.
+ * The card is sent as an INLINE Rich HTML card (lib/richHtmlSend.js,
+ * GenAI primitive via relayMessage by default), with the plain-text menu as fallback
+ * text, so the menu is readable even where the HTML is not rendered.
+ * (1.0.3 sent it as an HTML document, which always showed as a file
+ * to download instead of rendering in chat.) Static-first: no network
+ * calls, no storage, no fetch inside the card — it must render even if
+ * all scripts fail.
  */
 
 function loadRichHtml() {
@@ -41,7 +44,7 @@ function fallbackMenuHtml(cfg, prefix) {
     '<title>' + esc(name) + ' — Menu</title></head>' +
     '<body style="margin:0;padding:16px;font-family:sans-serif;background:#fff8e1;color:#222;">' +
     '<h1 style="margin:0 0 4px;">♈ ' + esc(name) + '</h1>' +
-    '<p style="margin:0 0 12px;color:#555;">Version ' + esc(cfg.version || '1.0.0') + ' · Prefix ' + esc(prefix) + '</p>' +
+    '<p style="margin:0 0 12px;color:#555;">Version ' + esc(cfg.version || '1.0.6') + ' · Prefix ' + esc(prefix) + '</p>' +
     cards +
     '<p style="color:#555;">Type ' + esc(prefix) + 'help &lt;command&gt; for details.</p>' +
     '</body></html>';
@@ -74,16 +77,30 @@ module.exports = {
       let html = null;
       if (lib && typeof lib.buildMenuCard === 'function') {
         try {
-          html = await lib.buildMenuCard({ botName: cfg.BOT_NAME || 'ARIES MD', version: cfg.version || '1.0.0', prefix });
+          // Categories come from the plugin loader via the shared menu
+          // builder, so new commands appear here automatically too.
+          const menu = require('../../commands/menu');
+          const categories = typeof menu.buildMenuCategories === 'function'
+            ? menu.buildMenuCategories()
+            : undefined;
+          html = await lib.buildMenuCard({ botName: cfg.BOT_NAME || 'ARIES MD', version: cfg.version || '1.0.6', prefix, categories });
         } catch (_) { html = null; }
       }
       if (!html || typeof html !== 'string') html = fallbackMenuHtml(cfg, prefix);
-      await ctx.sock.sendMessage(ctx.chatId, {
-        document: Buffer.from(html, 'utf8'),
-        mimetype: 'text/html',
+      // 1.0.5: inline card (GenAI primitive via relayMessage by default;
+      // the variant is persisted in the DB as 'richVariant').
+      const { sendRichHtml, getStoredRichVariant } = require('../../../lib/richHtmlSend');
+      const variant = await getStoredRichVariant(ctx.db);
+      const res = await sendRichHtml(ctx.sock, ctx.chatId, {
+        title: (cfg.BOT_NAME || 'ARIES MD') + ' — Menu',
+        html,
+        fallbackText: plainMenu(cfg, prefix),
         fileName: 'aries-menu.html',
-        caption: plainMenu(cfg, prefix),
+        variant,
       });
+      if (!res.ok && res.method !== 'document-fallback') {
+        await ctx.reply(plainMenu(cfg, prefix));
+      }
     } catch (err) {
       try {
         const cfg = ctx.config || {};

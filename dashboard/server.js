@@ -18,10 +18,17 @@
  * DASHBOARD_PASS (env only, via config). Success sets an httpOnly session
  * cookie; the token lives only in memory with a 12h expiry.
  *
- * The dashboard never serves session files, pairing codes from a cached
- * response, passwords, or API keys. GET /api/pairing returns the live code
- * only while a pairing is in progress, only to an authenticated caller,
- * with Cache-Control: no-store.
+ * The dashboard never serves session files, passwords, or API keys.
+ * GET /api/pairing returns the live code only while a pairing is in
+ * progress, only to an authenticated caller, with Cache-Control: no-store.
+ *
+ * PUBLIC PAIRING PAGE (no login): GET /pair serves a standalone page that
+ * shows the live QR and lets the owner enter a phone number to get a
+ * pairing code (GET /api/pair/state, POST /api/pair/code,
+ * POST /api/pair/restart). These routes are only live while the bot is
+ * NOT linked — once WhatsApp is linked they return "linked" and refuse to
+ * issue anything, so a stranger who finds the URL cannot hijack a linked
+ * bot. They are rate limited per IP.
  */
 
 const crypto = require('node:crypto');
@@ -29,7 +36,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const express = require('express');
-const { resolvePublicUrl, isLoopbackHost } = require('../lib/publicUrl');
+const {
+  resolvePublicUrl,
+  isPubliclyReachableHost,
+  isAuthoritativeSource,
+} = require('../lib/publicUrl');
 
 let QRCode = null;
 try {
@@ -38,7 +49,7 @@ try {
   QRCode = null; // QR is optional; pairing still works with the code alone.
 }
 
-const VERSION = '1.0.1';
+const VERSION = '1.0.6';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12h
 const COOKIE_NAME = 'aries_session';
 const LOGIN_LIMIT_WINDOW_MS = 15 * 60 * 1000;
@@ -123,6 +134,8 @@ function createServer(deps, options) {
     identityLabel: identityLabelFor(config),
     code: null,
     qrText: null,
+    number: null,
+    codeIssuedAt: null,
     error: null,
     updatedAt: new Date().toISOString(),
   };
@@ -145,6 +158,8 @@ function createServer(deps, options) {
       // Never retain a live code once pairing is no longer in progress.
       pairingState.code = null;
       pairingState.qrText = null;
+      pairingState.number = null;
+      pairingState.codeIssuedAt = null;
     }
   }
   function getPairingState() {
@@ -185,18 +200,31 @@ function createServer(deps, options) {
   // ---- public URL: remember the first real (non-localhost) Host seen --
   // Panels put the dashboard behind a proxy; the Host header is the most
   // reliable public address. Remember it (never log secrets with it).
-  let rememberedPublicUrl = null; // { url, source }
+  let rememberedPublicUrl = null; // { url, source } — first real public Host seen
+  let detectedPublicUrl = null; // { url, source } — set by index.js (public-IP lookup)
   let publicUrlListener = null;
   function getPublicUrl() {
-    if (rememberedPublicUrl) return rememberedPublicUrl;
     const resolved = resolvePublicUrl(process.env, actualPort || listenPort);
+    // Env the owner / host set on purpose always wins.
+    if (isAuthoritativeSource(resolved.source)) {
+      return { url: resolved.url, source: resolved.source, port: resolved.port, host: resolved.host };
+    }
+    if (rememberedPublicUrl) return rememberedPublicUrl;
+    if (detectedPublicUrl) return detectedPublicUrl;
     return { url: resolved.url, source: resolved.source, port: resolved.port, host: resolved.host };
+  }
+  function setDetectedPublicUrl(pub) {
+    if (pub && pub.url) {
+      detectedPublicUrl = { url: pub.url, source: pub.source || 'public-ip', port: pub.port, host: pub.host };
+    }
   }
   function rememberPublicHost(req) {
     try {
       const resolved = resolvePublicUrl(process.env, actualPort || listenPort, req);
       if (resolved.source !== 'request-host') return;
-      if (!resolved.url || isLoopbackHost(resolved.host)) return;
+      // Panel health checks / proxies hit us with loopback or private LAN
+      // hosts — never remember those as "the public URL".
+      if (!resolved.url || !isPubliclyReachableHost(resolved.host)) return;
       if (!rememberedPublicUrl || rememberedPublicUrl.url !== resolved.url) {
         rememberedPublicUrl = { url: resolved.url, source: 'request-host', port: resolved.port, host: resolved.host };
         if (typeof publicUrlListener === 'function') {
@@ -211,6 +239,8 @@ function createServer(deps, options) {
 
   function authMiddleware(req, res, next) {
     if (req.path === '/health' || req.path === '/api/login' || req.path === '/api/public-url') return next();
+    // Public pairing page API (guarded by link-state + rate limits instead).
+    if (req.path.startsWith('/api/pair/')) return next();
     if (req.path.startsWith('/api/')) {
       const cookies = parseCookies(req.headers.cookie);
       const token = cookies[COOKIE_NAME];
@@ -284,6 +314,129 @@ function createServer(deps, options) {
     res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
   });
 
+
+  // ---- public pairing page (no login) ------------------------------------
+  // See the header comment: live only while the bot is NOT linked.
+  let pairController = null; // { requestCode(number), restart() } from index.js
+  function setPairController(ctrl) {
+    pairController = ctrl && typeof ctrl === 'object' ? ctrl : null;
+  }
+
+  const pairLimits = new Map(); // `${bucket}:${ip}` -> { count, resetAt }
+  function pairRateLimited(bucket, req, max) {
+    const ip = req.ip || (req.socket && req.socket.remoteAddress) || 'unknown';
+    const key = `${bucket}:${ip}`;
+    const now = Date.now();
+    let a = pairLimits.get(key);
+    if (!a || a.resetAt <= now) a = { count: 0, resetAt: now + 10 * 60 * 1000 };
+    a.count += 1;
+    pairLimits.set(key, a);
+    return a.count > max;
+  }
+
+  let qrCache = { text: null, url: null };
+  async function qrDataUrl(text) {
+    if (!text || !QRCode) return null;
+    if (qrCache.text === text) return qrCache.url;
+    try {
+      const url = await QRCode.toDataURL(text, { margin: 1, width: 320 });
+      qrCache = { text, url };
+      return url;
+    } catch {
+      return null;
+    }
+  }
+
+  function maskedNumber(digits) {
+    const d = String(digits || '').replace(/[^0-9]/g, '');
+    if (!d) return null;
+    if (d.length < 8) return '••••';
+    return `+${d.slice(0, 3)}${'•'.repeat(Math.max(2, d.length - 7))}${d.slice(-4)}`;
+  }
+
+  app.get('/pair', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(path.join(PUBLIC_DIR, 'pair.html'));
+  });
+
+  app.get('/api/pair/state', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const state = getPairingState();
+    const linked = state.status === 'linked' || connectionState === 'open';
+    if (linked) {
+      return res.json({
+        status: 'linked',
+        linked: true,
+        connection: connectionState,
+        botName: config.BOT_NAME || 'ARIES MD',
+        identityLabel: state.identityLabel,
+        updatedAt: state.updatedAt,
+      });
+    }
+    const inProgress = pairingInProgress(state.status);
+    res.json({
+      status: state.status,
+      linked: false,
+      connection: connectionState,
+      botName: config.BOT_NAME || 'ARIES MD',
+      identityLabel: state.identityLabel,
+      qr: inProgress ? await qrDataUrl(state.qrText) : null,
+      code: inProgress ? (state.code || null) : null,
+      codeIssuedAt: inProgress ? (state.codeIssuedAt || null) : null,
+      number: inProgress && state.code ? maskedNumber(state.number) : null,
+      error: state.error || null,
+      canRequestCode: !!pairController,
+      ownerHint: config.OWNER_NUMBER ? maskedNumber(config.OWNER_NUMBER) : null,
+      publicUrl: getPublicUrl().url,
+      updatedAt: state.updatedAt,
+    });
+  });
+
+  app.post('/api/pair/code', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (pairRateLimited('code', req, 12)) {
+      return res.status(429).json({ error: 'Too many attempts. Wait a few minutes and try again.' });
+    }
+    const state = getPairingState();
+    if (state.status === 'linked' || connectionState === 'open') {
+      return res.status(409).json({ error: 'Already linked.', linked: true });
+    }
+    if (!pairController || typeof pairController.requestCode !== 'function') {
+      return res.status(503).json({ error: 'Pairing is not ready yet — try again in a few seconds.' });
+    }
+    const number = req.body && req.body.number;
+    try {
+      const result = await pairController.requestCode(number, 'web');
+      if (!result || result.ok === false) {
+        return res.status(400).json({ error: (result && result.error) || 'Could not get a pairing code.' });
+      }
+      return res.json({ ok: true, code: result.code });
+    } catch (err) {
+      log('error', 'pairing', `Web pairing request failed: ${err && err.message}`);
+      return res.status(500).json({ error: 'Could not get a pairing code. Try again.' });
+    }
+  });
+
+  app.post('/api/pair/restart', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (pairRateLimited('restart', req, 8)) {
+      return res.status(429).json({ error: 'Too many attempts. Wait a few minutes and try again.' });
+    }
+    const state = getPairingState();
+    if (state.status === 'linked' || connectionState === 'open') {
+      return res.status(409).json({ error: 'Already linked.', linked: true });
+    }
+    if (!pairController || typeof pairController.restart !== 'function') {
+      return res.status(503).json({ error: 'Pairing is not ready yet — try again in a few seconds.' });
+    }
+    try {
+      await pairController.restart();
+      return res.json({ ok: true });
+    } catch (err) {
+      return res.status(500).json({ error: 'Could not restart pairing.' });
+    }
+  });
+
   // ---- health (no auth, no secrets) ------------------------------------
   app.get('/health', (req, res) => {
     res.json({ status: 'ok', version });
@@ -347,6 +500,28 @@ function createServer(deps, options) {
         enabled: plugins.filter((p) => p.enabled !== false).length,
       },
       commands: commandCount(),
+      // Effective owner (digits + source) and last EVOLVE discovery pass.
+      owner: (() => {
+        try {
+          const { resolveEffectiveOwner } = require('../auth/owner');
+          const eff = resolveEffectiveOwner(config, db);
+          return eff ? { digits: eff.digits, source: eff.source } : { digits: null, source: null };
+        } catch {
+          return { digits: null, source: null };
+        }
+      })(),
+      evolve: (() => {
+        try {
+          const last = updateManager && typeof updateManager.getLastDiscovery === 'function'
+            ? updateManager.getLastDiscovery()
+            : (db && typeof db.getValue === 'function' ? db.getValue('evolveDiscovery', null) : null);
+          const pending = updateManager && typeof updateManager.listProposals === 'function'
+            ? updateManager.listProposals('pending').length : null;
+          return { lastDiscovery: last ? last.at : null, pendingProposals: pending };
+        } catch {
+          return { lastDiscovery: null, pendingProposals: null };
+        }
+      })(),
       toggles: {
         count: Object.keys(toggles).length,
         enabled: Object.entries(toggles).filter(([, v]) => v === true).map(([k]) => k),
@@ -366,6 +541,17 @@ function createServer(deps, options) {
       identityLabel: identityLabelFor(config),
       maxDownloadMb: config.MAX_DOWNLOAD_MB || 50,
       evolveCheckIntervalHours: config.EVOLVE_CHECK_INTERVAL_HOURS || 24,
+      // Effective owner: env OWNER_NUMBER wins, else the auto-detected
+      // linked account. Digits only — never a secret.
+      owner: (() => {
+        try {
+          const { resolveEffectiveOwner } = require('../auth/owner');
+          const eff = resolveEffectiveOwner(config, db);
+          return eff ? { digits: eff.digits, source: eff.source } : { digits: null, source: null };
+        } catch {
+          return { digits: null, source: null };
+        }
+      })(),
       ai: {
         provider: config.AI_PROVIDER || '',
         model: config.AI_MODEL || '',
@@ -642,7 +828,9 @@ function createServer(deps, options) {
     setPairingState,
     getPairingState,
     getPublicUrl,
+    setDetectedPublicUrl,
     setPublicUrlListener,
+    setPairController,
     close,
   };
 }

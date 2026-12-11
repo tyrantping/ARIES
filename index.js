@@ -33,9 +33,18 @@ const scheduler = require('./lib/scheduler');
 const updateManager = require('./lib/updateManager');
 const pairing = require('./auth/pairing');
 const { loadAuth, clearSession } = require('./auth/session');
-const { resolvePublicUrl } = require('./lib/publicUrl');
+const { resolvePublicUrl, resolvePublicUrlAsync } = require('./lib/publicUrl');
+const statusHandler = require('./lib/statusHandler');
+const permissions = require('./lib/permissions');
+const viewonceTrigger = require('./lib/viewonceTrigger');
+const { extractViewOnce, tryDownloadViewOnce, upsertViewOnce } = viewonceTrigger;
+const viewOnceCache = viewonceTrigger.cache; // recent view-once messages, by id
+const cacheViewOnce = viewonceTrigger.cacheViewOnce;
 
 const DRY_RUN = process.argv.includes('--dry-run') || process.argv.includes('--self-test');
+
+// Latest public URL known to the boot code (read by the pairing banner).
+const publicUrlHolder = { url: null };
 
 function getBrowserIdentity() {
   // Defensive: verify the Browsers API of the installed Baileys at runtime.
@@ -76,41 +85,66 @@ function startDashboard(port) {
   }
 }
 
-/** Evolve periodic check stub — lists pending proposals for the owner. */
+/** Evolve periodic check — a discovery pass (pending proposals, Baileys
+ * version check, plugin health). Never installs anything and never
+ * changes code; that still needs owner approval. */
 function evolvePeriodicCheck() {
   try {
-    const pending = updateManager.listProposals('pending');
-    logger.info('evolve', `Periodic check: ${pending.length} pending proposal(s).`);
+    if (updateManager && typeof updateManager.runDiscoveryPass === 'function') {
+      updateManager.runDiscoveryPass().catch((err) => {
+        logger.error('evolve', `Periodic discovery failed: ${err.message}`);
+      });
+    } else {
+      const pending = updateManager.listProposals('pending');
+      logger.info('evolve', `Periodic check: ${pending.length} pending proposal(s).`);
+    }
   } catch (err) {
     logger.error('evolve', `Periodic check failed: ${err.message}`);
   }
 }
 
-/** View-once watcher hook (messages.update / messages.reaction). Guarded. */
+/** View-once watcher hook (messages.update / messages.reaction). Guarded.
+ *
+ * The old hook looked up a 'viewonce' command that no plugin registers
+ * and read toggle 'viewonceWatcher' that no plugin sets, so it always
+ * returned early. This one uses the real pieces:
+ *   - toggle 'viewoncewatch' (plugins/settings/viewoncewatch.js)
+ *   - handleViewOnceEvent from that same plugin
+ *   - the view-once cache filled by messages.upsert (see below)
+ * Reactions carry no message body, so a reaction can only trigger when
+ * the reacted message id is in the cache (i.e. the view-once arrived
+ * while the bot was running).
+ */
 async function viewOnceHook(sock, event, payload) {
   try {
-    if (!db.getToggle('viewonceWatcher', true)) return;
-    const plugin = pluginLoader.getCommand('viewonce');
-    if (!plugin) return;
-    const ctx = {
-      sock,
-      msg: null,
-      sender: null,
-      chatId: null,
-      isGroup: false,
-      args: [],
-      text: '',
-      quoted: null,
-      reply: async () => {},
-      config,
-      db,
-      logger,
-      prefix: config.PREFIX,
-      command: 'viewonce',
-      hookEvent: event,
-      hookPayload: payload,
-    };
-    await plugin.execute(ctx);
+    if (!db.getToggle('viewoncewatch', true)) return;
+    const watch = require('./plugins/settings/viewoncewatch');
+    if (!watch || typeof watch.handleViewOnceEvent !== 'function') return;
+    const entries = Array.isArray(payload) ? payload : [payload];
+    for (const entry of entries) {
+      if (!entry) continue;
+      if (event === 'messages.reaction') {
+        // Baileys reaction shape: { key, reaction: { key, text } }.
+        const reactedKey = (entry.reaction && entry.reaction.key) || entry.key;
+        const reactor = (entry.key && (entry.key.participant || entry.key.remoteJid)) || null;
+        if (!reactedKey || !reactedKey.id) continue;
+        const cached = viewOnceCache.get(reactedKey.id);
+        if (!cached) continue;
+        if (!permissions.isOwner(reactor, config, db, sock)) continue;
+        const buf = await tryDownloadViewOnce(sock, cached.wrapper);
+        await watch.handleViewOnceEvent(
+          { sock, chatId: cached.chatId, config, db },
+          { chatId: cached.chatId, mediaBuffer: buf || undefined, mediaType: cached.type, mimetype: cached.mimetype }
+        );
+      } else if (event === 'messages.update') {
+        // An update that carries view-once content (rare) — cache it.
+        const upd = entry.update || entry;
+        const wrapped = extractViewOnce(upd && upd.message ? { message: upd.message } : null);
+        if (wrapped && entry.key && entry.key.id) {
+          cacheViewOnce(entry.key.id, { chatId: entry.key.remoteJid, ...wrapped, at: Date.now() });
+        }
+      }
+    }
   } catch (err) {
     logger.error('viewonce', `Watcher hook failed: ${err.message}`);
   }
@@ -136,20 +170,24 @@ async function boot() {
 
   // 3b. Public URL — log it as plain clickable lines for panel consoles
   // (bot-hosting.net / KataBump / Pterodactyl have no own domain; the
-  // panel console is where the user looks). Re-log when the dashboard
-  // first sees a real public Host header (proxy) that differs.
+  // panel console is where the user looks). It is resolved in two steps:
+  // instantly from env, then (async, a few seconds max) from the machine's
+  // real public IP. It is re-logged when the dashboard first sees a real
+  // public Host header (proxy) that differs.
   let currentPublicUrl = null;
   function logPublicUrl(pub) {
     if (!pub || !pub.url) return;
     currentPublicUrl = pub.url;
+    publicUrlHolder.url = pub.url;
     logger.info('public-url', `detected via ${pub.source}: ${pub.url}`);
     console.log(`Dashboard: ${pub.url}`);
-    console.log(`Pairing page: ${pub.url}/  (login, then Pairing)`);
+    console.log(`Pairing page: ${pub.url}/pair   (no login needed)`);
     if (pub.lanUrl && pub.lanUrl !== pub.url) {
       console.log(`Dashboard (LAN): ${pub.lanUrl}`);
     }
   }
   let actualPort = port;
+  let urlReady = Promise.resolve();
   if (dashboardServer) {
     if (typeof dashboardServer.setPublicUrlListener === 'function') {
       dashboardServer.setPublicUrlListener((pub) => {
@@ -166,7 +204,19 @@ async function boot() {
       ]);
       if (readyPort) actualPort = readyPort;
     } catch { /* dashboard may be unavailable; boot continues */ }
-    logPublicUrl(resolvePublicUrl(process.env, actualPort));
+    if (DRY_RUN) {
+      // No network in dry-run / tests: env-only resolution.
+      logPublicUrl(resolvePublicUrl(process.env, actualPort));
+    } else {
+      urlReady = resolvePublicUrlAsync(process.env, actualPort)
+        .catch(() => resolvePublicUrl(process.env, actualPort))
+        .then((pub) => {
+          if (dashboardServer && typeof dashboardServer.setDetectedPublicUrl === 'function') {
+            dashboardServer.setDetectedPublicUrl(pub);
+          }
+          if (!currentPublicUrl) logPublicUrl(pub);
+        });
+    }
   }
 
   // 4. Scheduler (Evolve periodic checks).
@@ -182,24 +232,44 @@ async function boot() {
   }
 
   // 5. Connect WhatsApp.
-  await connectWhatsApp(dashboardServer);
+  await connectWhatsApp(dashboardServer, urlReady);
 }
 
-async function connectWhatsApp(dashboardServer) {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Render a QR string as compact terminal blocks (best effort). */
+async function qrForTerminal(text) {
+  try {
+    const QRCode = require('qrcode');
+    return await QRCode.toString(text, { type: 'terminal', small: true });
+  } catch {
+    return null;
+  }
+}
+
+async function connectWhatsApp(dashboardServer, urlReady) {
   const {
     default: makeWASocket,
     fetchLatestBaileysVersion,
     DisconnectReason,
-    useMultiFileAuthState,
   } = require('@whiskeysockets/baileys');
-  void useMultiFileAuthState; // auth handled via auth/session.js
 
-  let attempt = 0;
-  let codeAttempts = 0; // max 2 pairing-code attempts per boot
   const pairingState = pairing.createPairingState(browserLabel());
+  const MAX_AUTO_OWNER_CODES = 3; // auto codes for OWNER_NUMBER per boot
 
-  // Keep the dashboard pairing page in sync with the live state — this
-  // was missing in 1.0.0 (the dashboard never received the code or QR).
+  let sock = null;
+  let gen = 0; // socket generation — events from old sockets are ignored
+  let attempt = 0; // consecutive failed connects (backoff)
+  let reconnectTimer = null;
+  let cachedVersion; // Baileys WA-web version, fetched once
+  let versionTried = false;
+  let wantNumber = null; // number a code was asked for (web / console / owner)
+  let autoOwnerCodes = 0;
+  let linked = false;
+  let stdinAttached = false;
+  let evolveDiscoveryDone = false; // discovery runs once, on first open
+
+  // ---- dashboard sync ---------------------------------------------------
   function syncPairing() {
     pairingState.updatedAt = new Date().toISOString();
     try {
@@ -207,6 +277,10 @@ async function connectWhatsApp(dashboardServer) {
         dashboardServer.setPairingState({ ...pairingState, identity: browserLabel() });
       }
     } catch { /* dashboard sync must never break pairing */ }
+  }
+  function setPairing(patch) {
+    Object.assign(pairingState, patch || {});
+    syncPairing();
   }
   function syncConnection(state) {
     try {
@@ -216,149 +290,424 @@ async function connectWhatsApp(dashboardServer) {
     } catch { /* ignore */ }
   }
 
-  async function startSocket() {
-    attempt += 1;
-    const { state, saveCreds } = await loadAuth();
+  // ---- console UX -----------------------------------------------------------
+  function pairUrl() {
+    const base = publicUrlHolder.url
+      || (dashboardServer && dashboardServer.getPublicUrl && dashboardServer.getPublicUrl().url)
+      || null;
+    return base ? `${base}/pair` : null;
+  }
 
-    // fetchLatestBaileysVersion with a 10s timeout; fall back to Baileys'
-    // built-in default version (omit `version`) on any failure.
-    let version;
+  function printOptions() {
+    const url = pairUrl();
+    const line = '═'.repeat(46);
+    const out = [
+      '',
+      line,
+      '  ♈ ARIES MD — LINK YOUR WHATSAPP',
+      line,
+      '  Pick ONE option:',
+      '',
+      '  OPTION 1 · QR code',
+      url ? `     Open  ${url}` : '     Open the dashboard link above, then add /pair',
+      '     and scan the QR with WhatsApp → Linked devices.',
+      '',
+      '  OPTION 2 · Pairing code (enter your number)',
+      url ? `     a) Open  ${url}  and type your number, OR` : '     a) Open the pairing page and type your number, OR',
+      '     b) Type your number below (panel "App input" box),',
+      '        press Enter, e.g.  254712345678',
+      '        (also: "qr" = reprint QR, "new" = fresh QR)',
+      line,
+      '',
+    ];
+    for (const l of out) console.log(l);
+  }
+
+  function printCodeBox(code, number) {
+    const line = '─'.repeat(46);
+    console.log('');
+    console.log(line);
+    console.log(`  PAIRING CODE for +${number}:   ${code}`);
+    console.log('  WhatsApp → Linked devices → Link a device');
+    console.log('  → "Link with phone number instead" → type the code');
+    console.log(line);
+    console.log('');
+  }
+
+  async function printConsoleQr() {
+    if (!pairingState.qrText) {
+      console.log('No QR available yet — wait a few seconds and type "qr" again.');
+      return;
+    }
+    const art = await qrForTerminal(pairingState.qrText);
+    if (art) {
+      console.log('');
+      console.log(art);
+    }
+  }
+
+  async function announcePairing(myGen) {
+    // Give the public-IP lookup a moment so the banner shows a real link.
     try {
-      const fetched = await Promise.race([
-        fetchLatestBaileysVersion(),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('version fetch timeout')), 10000)),
-      ]);
-      version = fetched.version;
-      logger.info('boot', `Using Baileys version ${version.join('.')}`);
+      await Promise.race([urlReady || Promise.resolve(), sleep(6000)]);
+    } catch { /* ignore */ }
+    if (myGen !== gen || linked) return;
+    await printConsoleQr();
+    printOptions();
+  }
+
+  // ---- pairing code requests ----------------------------------------------
+  /**
+   * Request a pairing code for `rawNumber` on the CURRENT socket. Waits for
+   * the socket to be genuinely ready (first QR) and retries across socket
+   * restarts, so a transient "Connection Closed" never reaches the user
+   * unless it keeps happening.
+   */
+  async function requestCode(rawNumber, source) {
+    const digits = pairing.normaliseNumber(rawNumber);
+    if (!pairing.isValidNumber(digits)) {
+      return {
+        ok: false,
+        error: 'Invalid number — use the full international number, digits only (e.g. 254712345678).',
+      };
+    }
+    if (linked) return { ok: false, error: 'Already linked.' };
+    wantNumber = digits;
+
+    let last = { ok: false, error: 'Pairing is not ready yet — try again in a few seconds.' };
+    for (let i = 0; i < 4; i += 1) {
+      const target = sock;
+      const targetGen = gen;
+      if (!target) {
+        await sleep(1500);
+        continue;
+      }
+      const res = await pairing.requestPairingCodeSafe(target, digits, {
+        timeoutMs: 30000,
+        handshakeTimeoutMs: 20000,
+      });
+      if (res.ok) {
+        if (targetGen !== gen) {
+          // Socket was replaced while WhatsApp was answering — code is dead.
+          last = { ok: false, error: 'Connection restarted — trying again.' };
+          await sleep(1000);
+          continue;
+        }
+        setPairing({
+          status: 'code',
+          code: res.code,
+          number: digits,
+          codeIssuedAt: new Date().toISOString(),
+          error: null,
+        });
+        logger.info('pairing', `Pairing code issued for +${digits.slice(0, 3)}…${digits.slice(-3)} (${source || 'api'}) — linking as ${browserLabel()}`);
+        printCodeBox(res.code, digits);
+        return { ok: true, code: res.code };
+      }
+      last = res;
+      if (!res.retryable) break;
+      logger.warn('pairing', `Pairing code attempt ${i + 1} failed (${res.error}) — retrying.`);
+      await sleep(1500);
+    }
+    setPairing({ error: last.error });
+    logger.warn('pairing', `Pairing code failed: ${last.error}`);
+    return { ok: false, error: last.error };
+  }
+
+  async function restartSocket(reason) {
+    logger.info('connection', `Restarting WhatsApp socket${reason ? ` (${reason})` : ''}.`);
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    const old = sock;
+    gen += 1; // invalidate the old socket's handlers
+    sock = null;
+    try {
+      if (old && typeof old.end === 'function') old.end(undefined);
+    } catch { /* ignore */ }
+    setPairing({ status: 'pending', code: null, qrText: null, number: null, codeIssuedAt: null, error: null });
+    await startSocket();
+  }
+
+  function scheduleReconnect(delayMs, myGen) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (myGen !== gen) return;
+      startSocket().catch((e) => {
+        logger.error('boot', `Reconnect failed: ${e.message}`);
+        scheduleReconnect(Math.min(5000 * (attempt + 1), 30000), gen);
+      });
+    }, delayMs);
+  }
+
+  // ---- console input (panel "App input" / terminal) -------------------------
+  function attachConsoleInput() {
+    if (stdinAttached || !process.stdin) return;
+    stdinAttached = true;
+    try {
+      const rl = require('node:readline').createInterface({ input: process.stdin });
+      rl.on('error', () => {});
+      rl.on('line', async (raw) => {
+        const line = String(raw || '').trim();
+        if (!line) return;
+        try {
+          const cmd = line.toLowerCase();
+          if (cmd === 'qr') return await printConsoleQr();
+          if (cmd === 'new' || cmd === 'restart') return await restartSocket('console');
+          if (cmd === 'help' || cmd === '?') return printOptions();
+          const m = /^(?:pair|code)?\s*\+?([0-9][0-9\s\-().]{5,})$/i.exec(line);
+          if (m) {
+            if (linked) return console.log('Already linked — nothing to pair.');
+            console.log('Requesting pairing code…');
+            const res = await requestCode(m[1], 'console');
+            if (!res.ok) console.log(`Could not get a code: ${res.error}`);
+            return undefined;
+          }
+          console.log('Type your WhatsApp number with country code (e.g. 254712345678), "qr" or "new".');
+        } catch (err) {
+          logger.error('pairing', `Console input failed: ${err.message}`);
+        }
+        return undefined;
+      });
     } catch (err) {
-      logger.warn('boot', `Version fetch failed (${err.message}) — using Baileys default version.`);
-      version = undefined;
+      logger.warn('pairing', `Console input unavailable: ${err.message}`);
+    }
+  }
+
+  // Let the dashboard drive pairing (public /pair page).
+  if (dashboardServer && typeof dashboardServer.setPairController === 'function') {
+    dashboardServer.setPairController({
+      requestCode: (number, source) => requestCode(number, source),
+      restart: () => restartSocket('pairing page'),
+    });
+  }
+
+  // ---- socket lifecycle ----------------------------------------------------
+  async function startSocket() {
+    gen += 1;
+    const myGen = gen;
+    const { state, saveCreds } = await loadAuth();
+    if (myGen !== gen) return null; // superseded while loading auth
+
+    // Fetch the latest WA-web version once (10s timeout); on failure fall
+    // back to Baileys' built-in default.
+    if (!versionTried) {
+      versionTried = true;
+      try {
+        const fetched = await Promise.race([
+          fetchLatestBaileysVersion(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('version fetch timeout')), 10000)),
+        ]);
+        cachedVersion = fetched.version;
+        logger.info('boot', `Using Baileys version ${cachedVersion.join('.')}`);
+      } catch (err) {
+        logger.warn('boot', `Version fetch failed (${err.message}) — using Baileys default version.`);
+      }
+      if (myGen !== gen) return null;
     }
 
-    const sock = makeWASocket({
-      ...(version ? { version } : {}),
+    const registered = !!(state.creds && state.creds.registered);
+    const thisSock = makeWASocket({
+      ...(cachedVersion ? { version: cachedVersion } : {}),
       auth: state,
       browser: getBrowserIdentity(),
       printQRInTerminal: false,
       logger: require('pino')({ level: 'silent' }),
     });
+    sock = thisSock;
+    let announced = false;
 
-    sock.ev.on('creds.update', saveCreds);
+    thisSock.ev.on('creds.update', saveCreds);
 
-    sock.ev.on('connection.update', async (update) => {
+    thisSock.ev.on('connection.update', async (update) => {
+      if (myGen !== gen) return; // stale socket
       const { connection, lastDisconnect, qr } = update;
 
+      if (connection === 'connecting') syncConnection('connecting');
+
       if (qr) {
-        logger.info('pairing', 'QR code received — scan it from the dashboard pairing page.');
-        pairingState.status = 'qr';
-        pairingState.qrText = qr; // dashboard /api/pairing reads qrText, not code
-        pairingState.code = null;
-        pairingState.error = null;
-        syncPairing();
+        // First QR == the Noise handshake is done and WhatsApp sent the
+        // pair-device refs. ONLY NOW can a pairing code be requested.
+        pairing.markPairReady(thisSock);
+        setPairing({
+          status: pairingState.code ? 'code' : 'qr',
+          qrText: qr,
+          error: pairingState.code ? pairingState.error : null,
+        });
+        if (!announced) {
+          announced = true;
+          logger.info('pairing', 'Ready to pair — QR received. Open the pairing page or use the number option.');
+          announcePairing(myGen).catch(() => {});
+          attachConsoleInput();
+          // Re-issue a code for a number that was already requested (the
+          // socket restarted under it), or auto-issue one for the owner.
+          if (wantNumber) {
+            requestCode(wantNumber, 'auto-retry').catch(() => {});
+          } else if (
+            config.PAIRING_METHOD === 'code'
+            && pairing.isValidNumber(pairing.normaliseNumber(config.OWNER_NUMBER))
+            && autoOwnerCodes < MAX_AUTO_OWNER_CODES
+          ) {
+            autoOwnerCodes += 1;
+            requestCode(config.OWNER_NUMBER, 'owner').catch(() => {});
+          }
+        }
       }
 
       if (connection === 'close') {
         syncConnection('close');
         const statusCode = lastDisconnect?.error?.output?.statusCode;
-        if (statusCode === DisconnectReason?.loggedOut || statusCode === 401) {
-          logger.error('connection', 'Logged out (401) — clearing session.');
+        const loggedOut = statusCode === DisconnectReason?.loggedOut || statusCode === 401;
+        linked = false;
+
+        if (loggedOut) {
+          logger.error('connection', 'Logged out (401) — clearing session; a fresh pairing will start.');
           clearSession();
-          pairingState.status = 'failed';
-          pairingState.error = 'Logged out — re-link required.';
-          pairingState.code = null;
-          pairingState.qrText = null;
-          syncPairing();
+          wantNumber = null;
+          setPairing({
+            status: 'pending',
+            code: null,
+            qrText: null,
+            number: null,
+            error: 'Logged out — scan the new QR or enter your number to link again.',
+          });
+          scheduleReconnect(3000, myGen);
           return;
         }
-        // 515 / restart and other transient closes: reconnect with backoff.
-        // A fresh socket is also when a retryable pairing-code failure
-        // gets its one retry (see the pairing-code flow below).
-        const delay = Math.min(5000 * attempt, 30000);
+        if (statusCode === DisconnectReason?.connectionReplaced || statusCode === 440) {
+          logger.error('connection', 'Connection replaced — this session was opened elsewhere. Not reconnecting.');
+          setPairing({ status: 'failed', code: null, qrText: null, error: 'Session opened elsewhere (connection replaced).' });
+          return;
+        }
+
+        // Any other close (515 restart-required after a successful link,
+        // QR timeout 408, network blips): reconnect. 515 is instant.
+        const restartRequired = statusCode === (DisconnectReason?.restartRequired || 515);
+        attempt += 1;
+        const delay = restartRequired ? 500 : Math.min(2000 * attempt, 30000);
+        if (pairingState.code) {
+          // The code belonged to the dead socket.
+          setPairing({ status: 'pending', code: null, qrText: null, number: null, codeIssuedAt: null });
+        } else if (!registered) {
+          setPairing({ status: 'pending', qrText: null });
+        }
         logger.warn('connection', `Connection closed (code ${statusCode}) — reconnecting in ${delay}ms.`);
-        setTimeout(() => startSocket().catch((e) => logger.error('boot', e.message)), delay);
+        scheduleReconnect(delay, myGen);
       } else if (connection === 'open') {
         attempt = 0;
-        pairingState.status = 'linked';
-        pairingState.code = null;
-        pairingState.qrText = null;
-        pairingState.error = null;
-        syncPairing();
+        linked = true;
+        wantNumber = null;
+        setPairing({ status: 'linked', code: null, qrText: null, number: null, codeIssuedAt: null, error: null });
         syncConnection('open');
+        // Auto-detect owner: the linked account becomes the owner when
+        // OWNER_NUMBER is not set in the environment. Persisted in the
+        // DB, so it survives restarts; env OWNER_NUMBER always wins.
+        // Both the phone digits AND the LID are stored: a sender may
+        // arrive as a LID JID (123…@lid), which digits alone cannot match.
+        // LID sources: the live socket user (Baileys 7.2 sets user.lid)
+        // and the saved credentials (creds.me.lid).
+        try {
+          const meId = thisSock.user && thisSock.user.id;
+          const digits = meId ? String(meId).split(':')[0].replace(/[^0-9]/g, '') : '';
+          const meLid = (thisSock.user && thisSock.user.lid)
+            || (state.creds && state.creds.me && state.creds.me.lid) || '';
+          const lidDigits = meLid ? String(meLid).split('@')[0].split(':')[0].replace(/[^0-9]/g, '') : '';
+          const envDigits = (config.OWNER_NUMBER || '').replace(/[^0-9]/g, '');
+          if (digits && !envDigits) {
+            const existing = db.getDetectedOwner ? db.getDetectedOwner() : null;
+            if (!existing || existing.digits !== digits || (lidDigits && existing.lid !== lidDigits)) {
+              if (db.setDetectedOwner) db.setDetectedOwner(digits, lidDigits || undefined);
+              logger.info('owner', `Owner auto-detected: +${digits}${lidDigits ? ` (LID ${lidDigits})` : ''} (linked account)`);
+              console.log(`👑 Owner auto-detected: +${digits}${lidDigits ? ` (LID ${lidDigits})` : ''} (linked account) — owner commands now work for this number.`);
+            } else {
+              logger.info('owner', `Owner (detected): +${digits}${existing.lid ? ` (LID ${existing.lid})` : ''} — source: detected`);
+            }
+          } else if (envDigits) {
+            logger.info('owner', `Owner (env): +${envDigits} — source: env`);
+          }
+        } catch { /* owner detection must never break the link */ }
         logger.info('connection', 'WhatsApp connected.');
+        console.log('');
+        console.log('✅ WhatsApp linked — ARIES MD is online. Send .menu to the bot.');
+        console.log('');
+        // 1.0.4: ARIES EVOLVE discovers immediately on the first
+        // successful connection — no waiting for the periodic timer.
+        // Fire-and-forget: the pass is best-effort and never blocks
+        // or crashes boot (it logs clearly when the panel network
+        // blocks the registry check).
+        if (!evolveDiscoveryDone) {
+          evolveDiscoveryDone = true;
+          try {
+            if (updateManager && typeof updateManager.runDiscoveryPass === 'function') {
+              updateManager.runDiscoveryPass().catch((err) => {
+                logger.error('evolve', `Discovery on connect failed: ${err.message}`);
+              });
+            }
+          } catch { /* discovery must never break the link */ }
+        }
+        // 1.0.5: self-update announcement. If .update installed a new
+        // version, data/last-update.json was written before the restart;
+        // tell the owner once, then delete the flag file. Best-effort
+        // and fully guarded — it must never break the link.
+        try {
+          const fs = require('fs');
+          const path = require('path');
+          const flagPath = path.join(__dirname, 'data', 'last-update.json');
+          if (fs.existsSync(flagPath)) {
+            const info = JSON.parse(fs.readFileSync(flagPath, 'utf8'));
+            const { resolveEffectiveOwnerJid } = require('./auth/owner');
+            const ownerJid = resolveEffectiveOwnerJid(config, db);
+            if (ownerJid && info && info.to) {
+              const npmNote = info.npmInstall && info.npmInstall.ok === false
+                ? `\n⚠️ npm install reported a problem during the update (${info.npmInstall.error || 'see logs'}).`
+                : '';
+              await thisSock.sendMessage(ownerJid, {
+                text: `✅ ARIES MD updated to ${info.to} (from ${info.from || 'unknown'})${npmNote}`,
+              }).catch(() => {});
+            }
+            try { fs.unlinkSync(flagPath); } catch { /* already gone */ }
+          }
+        } catch { /* update announcement must never break the link */ }
       }
     });
 
-    sock.ev.on('messages.upsert', async ({ messages }) => {
+    thisSock.ev.on('messages.upsert', async ({ messages }) => {
       for (const msg of messages || []) {
         try {
-          await commandHandler.handleMessage(sock, msg, { config, db });
+          // Status automation runs for every message, not only commands.
+          await statusHandler.handleStatusMessage(thisSock, msg, { config, db, logger });
+        } catch (err) {
+          logger.error('status', `Status handling failed: ${err.message}`);
+        }
+        try {
+          // View-once arrival + owner reply trigger (no prefix needed).
+          await upsertViewOnce(thisSock, msg, { config, db, logger });
+        } catch (err) {
+          logger.error('viewonce', `View-once handling failed: ${err.message}`);
+        }
+        try {
+          await commandHandler.handleMessage(thisSock, msg, { config, db });
         } catch (err) {
           logger.error('messages', `upsert handling failed: ${err.message}`);
         }
       }
     });
 
-    sock.ev.on('messages.update', async (updates) => {
-      await viewOnceHook(sock, 'messages.update', updates);
+    thisSock.ev.on('messages.update', async (updates) => {
+      await viewOnceHook(thisSock, 'messages.update', updates);
     });
 
-    sock.ev.on('messages.reaction', async (reactions) => {
-      await viewOnceHook(sock, 'messages.reaction', reactions);
+    thisSock.ev.on('messages.reaction', async (reactions) => {
+      await viewOnceHook(thisSock, 'messages.reaction', reactions);
     });
 
-    // Pairing-code flow (only when no session is registered yet).
-    // PAIRING_METHOD=qr skips the code entirely (QR only). Otherwise the
-    // code is requested ONCE per socket generation; a retryable failure
-    // ("Connection Closed") is NOT permanent — it retries once on the
-    // next fresh socket (max 2 attempts per boot), then falls back to QR.
-    if (!state.creds || !state.creds.registered) {
-      if (config.PAIRING_METHOD === 'qr') {
-        logger.info('pairing', 'PAIRING_METHOD=qr — skipping pairing code, use the QR code on the dashboard pairing page.');
-      } else if (pairingState.status === 'code' || pairingState.status === 'linked') {
-        // Already have a live code / already linked — do not re-request.
-      } else if (codeAttempts >= 2) {
-        logger.warn('pairing', 'Pairing code already tried twice — use the QR code on the dashboard pairing page.');
-      } else {
-        const ownerNumber = (config.OWNER_NUMBER || '').replace(/[^0-9]/g, '');
-        if (!ownerNumber) {
-          logger.warn('pairing', 'OWNER_NUMBER not set — pairing code cannot be requested automatically.');
-        } else {
-          codeAttempts += 1;
-          const res = await pairing.requestPairingCodeSafe(sock, ownerNumber, { timeoutMs: 30000 });
-          if (res.ok) {
-            pairingState.status = 'code';
-            pairingState.code = res.code;
-            pairingState.qrText = null;
-            pairingState.error = null;
-            syncPairing();
-            logger.info('pairing', `Pairing code: ${res.code} (linking as ${browserLabel()})`);
-          } else if (res.retryable && codeAttempts < 2) {
-            pairingState.status = 'retrying';
-            pairingState.code = null;
-            pairingState.qrText = null;
-            pairingState.error = res.error;
-            syncPairing();
-            logger.warn('pairing', `Pairing code failed (${res.error}) — will retry once after reconnect.`);
-          } else if (res.retryable) {
-            pairingState.status = 'failed';
-            pairingState.code = null;
-            pairingState.qrText = null;
-            pairingState.error = res.error;
-            syncPairing();
-            logger.error('pairing', 'Pairing code failed twice — use the QR code on the dashboard pairing page.');
-          } else {
-            pairingState.status = 'failed';
-            pairingState.code = null;
-            pairingState.qrText = null;
-            pairingState.error = res.error;
-            syncPairing();
-            logger.error('pairing', `Pairing code failed: ${res.error}`);
-          }
-        }
-      }
+    if (registered) {
+      logger.info('connection', 'Existing session found — reconnecting (no pairing needed).');
+    } else if (config.PAIRING_METHOD === 'qr') {
+      logger.info('pairing', 'PAIRING_METHOD=qr — no automatic pairing code; use the QR (or enter a number on the pairing page).');
     }
 
-    return sock;
+    return thisSock;
   }
 
   await startSocket();

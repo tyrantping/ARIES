@@ -14,17 +14,15 @@
  */
 
 function isOwner(ctx) {
-  const owners = [];
-  const cfg = ctx.config || {};
-  if (cfg.OWNER_NUMBER) owners.push(String(cfg.OWNER_NUMBER));
-  if (cfg.OWNER_NUMBERS) owners.push(...[].concat(cfg.OWNER_NUMBERS));
-  if (process.env.OWNER_NUMBER) owners.push(process.env.OWNER_NUMBER);
-  if (!owners.length) return false;
-  const sender = String(ctx.sender || '').replace(/[^0-9]/g, '');
-  return owners.some((o) => {
-    const n = String(o).replace(/[^0-9]/g, '');
-    return n && (sender === n || sender.endsWith(n));
-  });
+  // 1.0.4: use the shared owner check (lib/permissions.js) — it knows the
+  // auto-detected owner (digits + LID) and the live socket identity. The
+  // old local version only read env OWNER_NUMBER, so the auto-detected
+  // owner was denied here even though the command handler let them in.
+  try {
+    const permissions = require('../../../lib/permissions');
+    if (permissions.isOwner(ctx.sender, ctx.config || {}, ctx.db, ctx.sock)) return true;
+  } catch (_) {}
+  return false;
 }
 
 const _mem = new Map();
@@ -47,6 +45,74 @@ function shiftCtx(ctx, n) {
   });
 }
 
+/**
+ * Render the `.evolve status` text from the proposal counts and the last
+ * discovery record (lib/updateManager.js runDiscoveryPass stores it as
+ * 'evolveDiscovery': { at, finishedAt, pending, baileysInstalled,
+ * baileysLatest, baileysUpdateAvailable, registryOk, registryError,
+ * pluginErrors }). Exported for tests — the status must show what was
+ * actually checked, not just "0 pending".
+ *
+ * @param {Object} o
+ * @param {Array}  o.pending, o.approved, o.rejected, o.rolledBack — proposals
+ * @param {Object|null} o.lastDisc — discovery record, or null when no pass ran
+ * @param {number|null} o.pluginCount — loader plugin count, null if unknown
+ * @param {number|null} o.pluginErrors — plugin load errors (record count wins)
+ */
+function buildStatusText({ pending, approved, rejected, rolledBack, lastDisc, pluginCount, pluginErrors }) {
+  const pendingCount = (pending || []).length;
+  const lines = [
+    '🧬 *ARIES MD — Evolve Status*',
+    '',
+    'Pending: ' + pendingCount + (pendingCount === 0 ? ' — Checked, nothing pending' : ''),
+    'Approved: ' + (approved || []).length,
+    'Rejected: ' + (rejected || []).length,
+    'Rolled back: ' + (rolledBack || []).length,
+  ];
+  if (lastDisc && lastDisc.at) {
+    lines.push('Last discovery: ' + lastDisc.at);
+    if (lastDisc.error) {
+      lines.push('Discovery error: ' + lastDisc.error);
+    } else {
+      // Baileys: installed vs latest known.
+      const installed = lastDisc.baileysInstalled || 'unknown';
+      const latest = lastDisc.baileysLatest || 'unknown';
+      let baileysLine = 'Baileys: installed ' + installed + ', latest known ' + latest;
+      if (lastDisc.baileysUpdateAvailable) {
+        baileysLine += ' — update available (nothing installed without owner approval)';
+      } else if (lastDisc.baileysInstalled && lastDisc.baileysLatest) {
+        baileysLine += ' — up to date';
+      }
+      lines.push(baileysLine);
+      // Registry: reachable, or the exact error when blocked (e.g. the
+      // panel network blocking npmjs.org).
+      if (lastDisc.registryOk) {
+        lines.push('Registry: reachable');
+      } else if (lastDisc.registryError) {
+        lines.push('Registry: unreachable — ' + lastDisc.registryError);
+      } else {
+        lines.push('Registry: not checked');
+      }
+    }
+  } else {
+    lines.push('Last discovery: never yet — runs on the first connection after boot');
+    lines.push('Baileys: unknown — no discovery pass has run yet');
+    lines.push('Registry: not checked yet');
+  }
+  // Plugin-load health: loader count when available, error count from the
+  // discovery record (falls back to the loader's recorded errors).
+  if (pluginCount != null && pluginErrors != null) {
+    lines.push('Plugins: ' + pluginCount + ' loaded, ' + pluginErrors + ' load error' + (pluginErrors === 1 ? '' : 's'));
+  } else if (pluginCount != null) {
+    lines.push('Plugins: ' + pluginCount + ' loaded (load errors not recorded yet)');
+  } else if (pluginErrors != null) {
+    lines.push('Plugins: ' + pluginErrors + ' load error' + (pluginErrors === 1 ? '' : 's') + ' recorded (loaded count unknown)');
+  } else {
+    lines.push('Plugins: not checked yet');
+  }
+  return lines.join('\n');
+}
+
 module.exports = {
   name: 'evolve',
   category: 'evolve',
@@ -54,6 +120,7 @@ module.exports = {
   aliases: {},
   description: 'Owner only. Manage self-update proposals. Usage: .evolve status | generate <description> | updates | approve <id> | reject <id> | rollback <id>',
   ownerOnly: true,
+  buildStatusText,
   execute: async (ctx) => {
     try {
       if (!isOwner(ctx)) {
@@ -76,13 +143,37 @@ module.exports = {
         const approved = proposals.filter((p) => p.status === 'approved');
         const rejected = proposals.filter((p) => p.status === 'rejected');
         const rolledBack = proposals.filter((p) => p.status === 'rolled-back');
+        // Last discovery pass (1.0.4: runs on first connection open).
+        let lastDisc = null;
+        try {
+          if (um && typeof um.getLastDiscovery === 'function') lastDisc = um.getLastDiscovery();
+        } catch (_) {}
+        if (!lastDisc) {
+          try {
+            if (ctx.db && typeof ctx.db.getValue === 'function') lastDisc = await ctx.db.getValue('evolveDiscovery', null);
+          } catch (_) {}
+        }
+        // Plugin-load health: loader count when the loader has run, error
+        // count from the discovery record (falls back to the loader's
+        // recorded errors). Best-effort — the status must never fail.
+        let pluginCount = null;
+        let pluginErrors = null;
+        try {
+          const loader = require('../../../lib/pluginLoader');
+          if (loader && Array.isArray(loader.plugins)) pluginCount = loader.plugins.length;
+          if (loader && typeof loader.getErrors === 'function') pluginErrors = loader.getErrors().length;
+        } catch (_) {}
+        if (lastDisc && typeof lastDisc.pluginErrors === 'number') pluginErrors = lastDisc.pluginErrors;
         const lines = [
-          '🧬 *ARIES MD — Evolve Status*',
-          '',
-          'Pending: ' + pending.length,
-          'Approved: ' + approved.length,
-          'Rejected: ' + rejected.length,
-          'Rolled back: ' + rolledBack.length,
+          buildStatusText({
+            pending,
+            approved,
+            rejected,
+            rolledBack,
+            lastDisc,
+            pluginCount,
+            pluginErrors,
+          }),
           '',
         ];
         if (pending.length) {

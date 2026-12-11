@@ -32,7 +32,7 @@ module.exports = {
       const botJid = ctx.sock && ctx.sock.user ? ctx.sock.user.id.split(':')[0] : '—';
       await ctx.reply(
         '♈ *' + (cfg.BOT_NAME || 'ARIES MD') + ' — Info*\n\n' +
-        'Version: ' + (cfg.version || '1.0.0') + '\n' +
+        'Version: ' + (cfg.version || '1.0.6') + '\n' +
         'Prefix: ' + (ctx.prefix || cfg.PREFIX || '.') + '\n' +
         'Bot number: ' + botJid + '\n' +
         'Owner: ' + (cfg.OWNER_NUMBER || process.env.OWNER_NUMBER || 'not set') + '\n' +

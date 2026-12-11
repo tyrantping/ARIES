@@ -24,8 +24,14 @@ function run(cmd, args, timeoutMs) {
 }
 
 async function hasYtDlp() {
-  try { await run('yt-dlp', ['--version'], 15000); return true; } catch (_) { return false; }
+  try {
+    const { ensureYtDlp } = require('../../../lib/ytdlp');
+    const res = await ensureYtDlp();
+    if (res.ok) { global.__ariesYtDlpPath = res.path; return true; }
+    return false;
+  } catch (_) { return false; }
 }
+function ytDlpBin() { return global.__ariesYtDlpPath || 'yt-dlp'; }
 
 function maxMb(ctx) {
   const v = Number((ctx.config && ctx.config.MAX_DOWNLOAD_MB) || process.env.MAX_DOWNLOAD_MB || 50);
@@ -54,7 +60,7 @@ module.exports = {
         return;
       }
       if (!(await hasYtDlp())) {
-        await ctx.reply('❌ yt-dlp is not installed on this host — install it or set INSTAGRAM_API_KEY. I cannot download Instagram media without it.');
+        await ctx.reply('❌ yt-dlp is not installed on this host — I tried to install it automatically and could not — check the bot logs, or install yt-dlp on the host. No API key is needed.');
         return;
       }
       const limit = maxMb(ctx);
@@ -62,7 +68,7 @@ module.exports = {
       const outTpl = path.join(tmpDir, 'media.%(ext)s');
       await ctx.reply('⬇️ Downloading from Instagram…');
       try {
-        await run('yt-dlp', [
+        await run(ytDlpBin(), [
           '--no-playlist', '--no-warnings',
           '-f', 'best[filesize<' + limit + 'M]/best',
           '--max-filesize', limit + 'M',

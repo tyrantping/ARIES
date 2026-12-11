@@ -91,12 +91,20 @@ module.exports = {
         (url ? url.href + '\n' : '') +
         '\nThis card is a preview only. The real video is sent as native WhatsApp media below it.';
 
-      await ctx.sock.sendMessage(ctx.chatId, {
-        document: Buffer.from(html, 'utf8'),
-        mimetype: 'text/html',
+      // 1.0.5: inline card (GenAI primitive via relayMessage by default;
+      // the variant is persisted in the DB as 'richVariant').
+      const { sendRichHtml, getStoredRichVariant } = require('../../../lib/richHtmlSend');
+      const variant = await getStoredRichVariant(ctx.db);
+      const res = await sendRichHtml(ctx.sock, ctx.chatId, {
+        title: 'Video preview — ' + title,
+        html,
+        fallbackText: caption,
         fileName: 'aries-video-preview.html',
-        caption,
+        variant,
       });
+      if (!res.ok && res.method !== 'document-fallback') {
+        await ctx.reply(caption);
+      }
 
       if (!url) {
         await ctx.reply('ℹ️ No video link was given, so there is no native video to send — only the preview card above. Use .richvideo <video link> to get the real video too.');

@@ -1,8 +1,10 @@
 'use strict';
 /**
  * ARIES MD — .owner
- * Sends the owner as a WhatsApp contact card (vCard) when OWNER_NUMBER is
- * set, otherwise a plain-text reply. Never invents a number.
+ * Sends the owner as a WhatsApp contact card (vCard). The owner is the
+ * effective owner: OWNER_NUMBER from the environment when set, otherwise
+ * the auto-detected linked account (the person who linked the bot).
+ * Never invents a number.
  */
 
 module.exports = {
@@ -14,16 +16,29 @@ module.exports = {
   execute: async (ctx) => {
     try {
       const cfg = ctx.config || {};
-      const ownerNumber = String(
-        cfg.OWNER_NUMBER || process.env.OWNER_NUMBER || ''
-      ).replace(/[^0-9]/g, '');
+      let ownerNumber = '';
+      let source = null;
+      try {
+        const { resolveEffectiveOwner } = require('../../auth/owner');
+        const eff = resolveEffectiveOwner(cfg, ctx.db);
+        if (eff) {
+          ownerNumber = eff.digits;
+          source = eff.source;
+        }
+      } catch (_) {}
+      if (!ownerNumber) {
+        ownerNumber = String(cfg.OWNER_NUMBER || process.env.OWNER_NUMBER || '').replace(/[^0-9]/g, '');
+        if (ownerNumber) source = 'env';
+      }
       const ownerName = cfg.OWNER_NAME || process.env.OWNER_NAME || 'ARIES MD Owner';
 
       if (!ownerNumber) {
         await ctx.reply(
           '♈ *' + (cfg.BOT_NAME || 'ARIES MD') + '*\n\n' +
-          'No owner number is configured on this bot.\n' +
-          'The host needs to set OWNER_NUMBER.'
+          'No owner is known yet.\n' +
+          'The owner is detected automatically when the bot is linked — ' +
+          'link the bot first, or set OWNER_NUMBER on the host.\n' +
+          'Your number as the bot sees it: ' + (ctx.sender || 'unknown')
         );
         return;
       }
@@ -41,6 +56,24 @@ module.exports = {
           contacts: [{ vcard }],
         },
       });
+      // Diagnostics (1.0.4): so an owner mismatch is never a mystery again.
+      // Shows the detected owner + source, YOUR number as the bot sees it,
+      // and whether the two match.
+      try {
+        const permissions = require('../../lib/permissions');
+        const match = permissions.isOwner(ctx.sender, cfg, ctx.db, ctx.sock);
+        const eff = require('../../auth/owner').resolveEffectiveOwner(cfg, ctx.db);
+        const lid = eff && eff.lid ? ` (LID ${eff.lid})` : '';
+        await ctx.reply(
+          '👑 *Owner check*\n' +
+          'Owner: +' + ownerNumber + lid + ' — source: ' + (source || 'unknown') + '\n' +
+          'You (as the bot sees you): ' + (ctx.sender || 'unknown') + '\n' +
+          (match
+            ? '✅ You match the owner — owner commands will work for you.'
+            : '❌ You do NOT match the owner — owner commands will be denied. ' +
+              'If you linked the bot, restart it so it re-detects the owner, or set OWNER_NUMBER to your number.')
+        );
+      } catch (_) {}
     } catch (err) {
       try {
         await ctx.reply('❌ Could not send the owner contact. Please try again.');

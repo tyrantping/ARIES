@@ -31,8 +31,14 @@ function run(cmd, args, timeoutMs) {
 }
 
 async function hasYtDlp() {
-  try { await run('yt-dlp', ['--version'], 15000); return true; } catch (_) { return false; }
+  try {
+    const { ensureYtDlp } = require('../../../lib/ytdlp');
+    const res = await ensureYtDlp();
+    if (res.ok) { global.__ariesYtDlpPath = res.path; return true; }
+    return false;
+  } catch (_) { return false; }
 }
+function ytDlpBin() { return global.__ariesYtDlpPath || 'yt-dlp'; }
 
 function maxMb(ctx) {
   const v = Number((ctx.config && ctx.config.MAX_DOWNLOAD_MB) || process.env.MAX_DOWNLOAD_MB || 50);
@@ -141,7 +147,7 @@ module.exports = {
         tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'aries-mf-'));
         const outTpl = path.join(tmpDir, 'media.%(ext)s');
         try {
-          await run('yt-dlp', [
+          await run(ytDlpBin(), [
             '--no-playlist', '--no-warnings',
             '--max-filesize', limit + 'M',
             '-o', outTpl, url.href,
@@ -164,7 +170,7 @@ module.exports = {
       await ctx.reply(
         '❌ I could not resolve a direct download link from that MediaFire file page. ' +
         'Direct-link extraction needs the file page and may fail if MediaFire changes its layout or the file is protected. ' +
-        'Try sending the direct download*.mediafire.com link instead, or install yt-dlp on the host so I can try that route.'
+        'Try sending the direct download*.mediafire.com link instead. yt-dlp is auto-installed by the bot when it can reach the internet — no API key is needed.'
       );
     } catch (err) {
       try { await ctx.reply('❌ MediaFire download failed. Please try again later.'); } catch (_) {}
