@@ -154,7 +154,12 @@ test('a non-owner in a group is denied', async () => {
     sock: ownerSock(),
   });
   assert.equal(replies.length, 1);
-  assert.equal(replies[0], 'This command is for the bot owner only.');
+  // 1.0.8: in menu appearance 2 the denial is a command reply, so it is
+  // delivered as a themed Rich card (document fallback in this stub
+  // socket) whose caption/body carries the denial text — the denial
+  // itself is unchanged, only the delivery. Match the text inside the
+  // carded payload rather than the raw string.
+  assert.match(String(replies[0]), /This command is for the bot owner only\./);
 });
 
 test('no-owner-configured still denies everyone (group + DM + fromMe)', async () => {

@@ -27,7 +27,7 @@ module.exports = {
     try {
       const cfg = ctx.config || {};
       const name = cfg.BOT_NAME || 'ARIES MD';
-      const version = cfg.version || '1.0.7';
+      const version = cfg.version || '1.0.8';
       const prefix = ctx.prefix || cfg.PREFIX || '.';
       await ctx.reply(
         '♈ *' + name + '* is alive ✅\n\n' +

@@ -180,7 +180,9 @@ test('menu appearance 2 sends Rich HTML, 1 sends text', async () => {
   values.menuAppearance = 1;
   await menu.execute(ctx);
   assert.equal(sent.length, 1);
-  assert.match(sent[0].text, /ARIES MD/);
+  // 1.0.8: the text menu header brand is Fraktur (𝕬𝖗𝖎𝖊𝖘 𝕸𝕯), not
+  // ASCII "ARIES MD" — match the exact header characters.
+  assert.match(sent[0].text, /𝕬𝖗𝖎𝖊𝖘 𝕸𝕯/);
   assert.match(sent[0].text, /Menu.*1 \(text\)/);
 });
 

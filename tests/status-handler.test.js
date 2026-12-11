@@ -189,3 +189,137 @@ test('non-status messages are ignored', async () => {
   assert.deepEqual(out, { viewed: false, reacted: null });
   assert.equal(sock.calls.readMessages.length, 0);
 });
+
+/* ---------------- 1.0.8 audit additions ---------------- */
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('sendReceipts fallback is tried best-effort when the socket exposes it (RIOT recipe)', async () => {
+  statusHandler._resetForTests();
+  const sock = fakeSock();
+  const receipts = [];
+  sock.sendReceipts = async (keys, type) => { receipts.push({ keys, type }); };
+  const db = stubDb({ autoviewstatus: true, autoreactstatus: false });
+  const out = await statusHandler.handleStatusMessage(sock, statusMsg(), { db, logger });
+  assert.equal(out.viewed, true);
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].type, 'read');
+  assert.deepEqual(receipts[0].keys, [{
+    remoteJid: 'status@broadcast',
+    id: 'status-1',
+    participant: '254711111111@s.whatsapp.net',
+    fromMe: false,
+  }]);
+});
+
+test('outofview ON delays the read (and the reaction) instead of viewing immediately', async () => {
+  statusHandler._resetForTests();
+  const sock = fakeSock();
+  const db = stubDb(
+    { autoviewstatus: true, autoreactstatus: true, outofview: true },
+    { autoreact_emoji: '🔥', outofview_delay_ms: 30 },
+  );
+  const out = await statusHandler.handleStatusMessage(sock, statusMsg(), { db, logger, outOfViewDelayMs: 30 });
+  assert.equal(out.viewed, false);
+  assert.equal(out.reacted, null);
+  assert.equal(out.delayedView, true);
+  // Nothing has been read yet: the view is scheduled, not done.
+  assert.equal(sock.calls.readMessages.length, 0);
+  assert.equal(sock.calls.sendReaction.length, 0);
+  await sleep(150);
+  assert.equal(sock.calls.readMessages.length, 1);
+  assert.deepEqual(sock.calls.readMessages[0], [{
+    remoteJid: 'status@broadcast',
+    id: 'status-1',
+    participant: '254711111111@s.whatsapp.net',
+    fromMe: false,
+  }]);
+  // The reaction follows the delayed view.
+  assert.equal(sock.calls.sendReaction.length, 1);
+  assert.equal(sock.calls.sendReaction[0].emoji, '🔥');
+  // The record is updated when the delayed view fires ("still recorded, only later").
+  const report = await statusHandler.getStatusReport(db);
+  assert.equal(report.counts.viewed, 1);
+  assert.equal(report.counts.reacted, 1);
+  assert.equal(report.lastView.ok, true);
+  assert.equal(report.lastReact.emoji, '🔥');
+});
+
+test('outofview ON with a zero delay views immediately', async () => {
+  statusHandler._resetForTests();
+  const sock = fakeSock();
+  const db = stubDb(
+    { autoviewstatus: true, autoreactstatus: false, outofview: true },
+    { outofview_delay_ms: 0 },
+  );
+  const out = await statusHandler.handleStatusMessage(sock, statusMsg(), { db, logger, outOfViewDelayMs: 0 });
+  assert.equal(out.viewed, true);
+  assert.equal(out.delayedView, undefined);
+  assert.equal(sock.calls.readMessages.length, 1);
+});
+
+test('outofview OFF views immediately even when a delay value is stored', async () => {
+  statusHandler._resetForTests();
+  const sock = fakeSock();
+  const db = stubDb(
+    { autoviewstatus: true, autoreactstatus: false, outofview: false },
+    { outofview_delay_ms: 60000 },
+  );
+  const out = await statusHandler.handleStatusMessage(sock, statusMsg(), { db, logger });
+  assert.equal(out.viewed, true);
+  assert.equal(sock.calls.readMessages.length, 1);
+});
+
+test('a duplicate delivery inside the delay window is still viewed once', async () => {
+  statusHandler._resetForTests();
+  const sock = fakeSock();
+  const db = stubDb(
+    { autoviewstatus: true, autoreactstatus: false, outofview: true },
+    { outofview_delay_ms: 30 },
+  );
+  const deps = { db, logger, outOfViewDelayMs: 30 };
+  await statusHandler.handleStatusMessage(sock, statusMsg(), deps);
+  await statusHandler.handleStatusMessage(sock, statusMsg(), deps);
+  await sleep(150);
+  assert.equal(sock.calls.readMessages.length, 1);
+});
+
+test('getStatusReport records the last event, last view/react, and counts', async () => {
+  statusHandler._resetForTests();
+  const sock = fakeSock();
+  const db = stubDb({ autoviewstatus: true, autoreactstatus: true }, { autoreact_emoji: '❤️' });
+  await statusHandler.handleStatusMessage(sock, statusMsg({ id: 's-1' }), { db, logger });
+  // A protocol stub is seen but skipped.
+  await statusHandler.handleStatusMessage(
+    sock,
+    statusMsg({ id: 's-2', message: { protocolMessage: { type: 0, key: { id: 's-2' } } } }),
+    { db, logger },
+  );
+  // A duplicate is seen but skipped.
+  await statusHandler.handleStatusMessage(sock, statusMsg({ id: 's-1' }), { db, logger });
+
+  const report = await statusHandler.getStatusReport(db);
+  assert.equal(report.counts.seen, 3);
+  assert.equal(report.counts.viewed, 1);
+  assert.equal(report.counts.reacted, 1);
+  assert.equal(report.counts.skipped, 2);
+  assert.equal(report.lastEvent.id, 's-1');
+  assert.match(report.lastEvent.outcome, /duplicate/);
+  assert.equal(report.lastView.id, 's-1');
+  assert.equal(report.lastView.ok, true);
+  assert.equal(report.lastReact.emoji, '❤️');
+  assert.equal(report.toggles.autoviewstatus, true);
+  assert.equal(report.toggles.autoreactstatus, true);
+  assert.equal(report.toggles.outofview, false);
+  assert.equal(report.toggles.autodeletestatus, false);
+});
+
+test('resolveOutOfViewDelay clamps and falls back to the 30s default', () => {
+  const db = stubDb({}, { outofview_delay_ms: 5000 });
+  assert.equal(statusHandler.resolveOutOfViewDelay(db), 5000);
+  assert.equal(statusHandler.resolveOutOfViewDelay(stubDb({}, {})), 30000);
+  assert.equal(statusHandler.resolveOutOfViewDelay(stubDb({}, { outofview_delay_ms: 'junk' })), 30000);
+  assert.equal(statusHandler.resolveOutOfViewDelay(db, 25), 25);
+  assert.equal(statusHandler.resolveOutOfViewDelay(db, -5), 0);
+  assert.equal(statusHandler.resolveOutOfViewDelay(db, 99999999), 600000);
+});

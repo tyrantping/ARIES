@@ -674,6 +674,17 @@ async function connectWhatsApp(dashboardServer, urlReady) {
             try { fs.unlinkSync(flagPath); } catch { /* already gone */ }
           }
         } catch { /* update announcement must never break the link */ }
+        // 1.0.8: persistent scheduler — .schedule / .remind / autostatus.
+        // Reloads stored jobs on every (re)connect and fires any that
+        // came due while the bot was down. Best-effort: never breaks
+        // the link. startScheduler is idempotent (re-calling stops old
+        // timers first), so reconnects are safe.
+        try {
+          const { startScheduler } = require('./lib/scheduler');
+          startScheduler(thisSock, db, config).catch((err) => {
+            logger.error('scheduler', `startScheduler failed: ${err.message}`);
+          });
+        } catch { /* scheduler must never break the link */ }
       }
     });
 

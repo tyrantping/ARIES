@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="ARIES MD — WhatsApp bot status and command list.">
+<title>{{ARIES_BOT_NAME}} — Public</title>
+<style>
+  :root {
+    --bg: #0f1115; --surface: #171a21; --surface-2: #1f232e; --text: #e8eaf0;
+    --muted: #9aa3b2; --border: #2a2f3c; --accent: #c9a227; --accent-text: #111;
+    --ok: #3fae6a; --warn: #d99a2b; --bad: #d95b5b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 14px 16px; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .brand { font-size: 18px; font-weight: 800; letter-spacing: .5px; }
+  .brand .mark { color: var(--accent); }
+  main { max-width: 860px; margin: 0 auto; padding: 20px 16px 48px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h2 { font-size: 15px; margin: 0 0 10px; letter-spacing: .4px; }
+  h3 { font-size: 13px; margin: 18px 0 8px; text-transform: capitalize; color: var(--accent); letter-spacing: .5px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .badge { display: inline-block; padding: 3px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid var(--border); }
+  .badge-ok { color: var(--ok); border-color: var(--ok); }
+  .badge-warn { color: var(--warn); border-color: var(--warn); }
+  .badge-bad { color: var(--bad); border-color: var(--bad); }
+  .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 12px 0 0; }
+  .kv p { margin: 0; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+  .kv-key { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+  .kv-val { font-size: 18px; font-weight: 800; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  .btn { display: inline-block; padding: 10px 18px; border-radius: 8px; font-weight: 700; font-size: 14px; text-decoration: none; border: 1px solid var(--border); color: var(--text); background: var(--surface-2); }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .search { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; margin-bottom: 6px; }
+  .cmd-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; }
+  .cmd-list li { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+  .cmd-list code { color: var(--accent); font-weight: 700; }
+  .cmd-desc { color: var(--muted); font-size: 12px; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding-bottom: 24px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="mark">♈</span> {{ARIES_BOT_NAME}}</div>
+  <span class="badge badge-ok">v{{ARIES_VERSION}}</span>
+</header>
+
+<main id="public-landing">
+  <section class="card">
+    <h1>{{ARIES_BOT_NAME}} is <span id="stState" class="badge badge-{{ARIES_STATE_CLASS}}">{{ARIES_STATE}}</span></h1>
+    <p class="muted">A WhatsApp bot — pairing, downloads, AI tools, games, group tools, status automation and more. This page is public: no login needed.</p>
+    <div class="kv">
+      <p><span class="kv-key">Version</span> <span class="kv-val" id="stVersion">v{{ARIES_VERSION}}</span></p>
+      <p><span class="kv-key">Uptime</span> <span class="kv-val" id="stUptime">{{ARIES_UPTIME}}</span></p>
+      <p><span class="kv-key">Plugins</span> <span class="kv-val" id="stPlugins">{{ARIES_PLUGIN_COUNT}}</span></p>
+      <p><span class="kv-key">Commands</span> <span class="kv-val" id="stCommands">{{ARIES_COMMAND_COUNT}}</span></p>
+      {{ARIES_BOT_NUMBER_ROW}}
+    </div>
+    <div class="actions">
+      <a class="btn btn-primary" href="/pair">Pair WhatsApp</a>
+      <a class="btn" href="/">Dashboard login</a>
+    </div>
+    <p class="muted small" id="liveNote">Live numbers refresh automatically.</p>
+  </section>
+
+  <section class="card">
+    <h2>Commands</h2>
+    <p class="muted small">Send a command in WhatsApp with the <code>{{ARIES_PREFIX}}</code> prefix, e.g. <code>{{ARIES_PREFIX}}menu</code>. Owner-only commands only work for the bot owner.</p>
+    <input class="search" id="cmdSearch" type="search" placeholder="Search commands…" autocomplete="off" aria-label="Search commands">
+    <div id="cmdGroups">{{ARIES_COMMANDS}}</div>
+    <p class="muted small" id="cmdCountNote"></p>
+  </section>
+</main>
+
+<footer>♈ {{ARIES_BOT_NAME}} · v{{ARIES_VERSION}}</footer>
+
+<script>
+'use strict';
+/* Public page live refresh — the page is fully readable without this:
+   the server already rendered the version, state and command list above.
+   This only refreshes the live numbers and the list if plugins change. */
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function fmtUptime(seconds) {
+    var s = Math.max(0, Math.floor(Number(seconds) || 0));
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    if (h > 0) return h + 'h ' + m + 'm';
+    if (m > 0) return m + 'm ' + (s % 60) + 's';
+    return s + 's';
+  }
+
+  function stateLabel(state) {
+    if (state === 'open') return 'Online';
+    if (state === 'connecting') return 'Connecting…';
+    if (state === 'close') return 'Offline';
+    return 'Unknown';
+  }
+
+  function renderGroups(groups, prefix) {
+    return groups.map(function (g) {
+      var items = g.commands.map(function (c) {
+        var desc = c.description ? ' <span class="cmd-desc">' + esc(c.description) + '</span>' : '';
+        return '<li><code>' + esc(prefix) + esc(c.name) + '</code>' + desc + '</li>';
+      }).join('');
+      return '<section class="cmd-group"><h3>' + esc(g.category) + '</h3>' +
+        '<ul class="cmd-list">' + items + '</ul></section>';
+    }).join('');
+  }
+
+  var lastCommandCount = null;
+
+  function refresh() {
+    fetch('/api/public', { headers: { 'Accept': 'application/json' } })
+      .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); })
+      .then(function (d) {
+        var badge = $('stState');
+        badge.textContent = stateLabel(d.connection);
+        badge.className = 'badge ' + (d.connection === 'open' ? 'badge-ok'
+          : d.connection === 'connecting' ? 'badge-warn' : 'badge-bad');
+        $('stUptime').textContent = fmtUptime(d.uptimeSeconds);
+        $('stPlugins').textContent = d.plugins.count;
+        $('stCommands').textContent = d.commands.count;
+        if (d.commands.count !== lastCommandCount) {
+          lastCommandCount = d.commands.count;
+          $('cmdGroups').innerHTML = renderGroups(d.commands.groups, d.prefix || '.');
+          applySearch();
+        }
+      })
+      .catch(function () {
+        $('liveNote').textContent = 'Live refresh is unavailable right now — the details above were rendered when the page loaded.';
+      });
+  }
+
+  function applySearch() {
+    var q = ($('cmdSearch').value || '').toLowerCase().trim();
+    var shown = 0, total = 0;
+    document.querySelectorAll('#cmdGroups .cmd-group').forEach(function (group) {
+      var groupShown = 0;
+      group.querySelectorAll('li').forEach(function (li) {
+        total += 1;
+        var hit = !q || li.textContent.toLowerCase().indexOf(q) !== -1;
+        li.style.display = hit ? '' : 'none';
+        if (hit) { groupShown += 1; shown += 1; }
+      });
+      group.style.display = groupShown ? '' : 'none';
+    });
+    $('cmdCountNote').textContent = q ? ('Showing ' + shown + ' of ' + total + ' commands.') : '';
+  }
+
+  $('cmdSearch').addEventListener('input', applySearch);
+  refresh();
+  setInterval(refresh, 30000);
+})();
+</script>
+</body>
+</html>

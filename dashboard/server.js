@@ -29,6 +29,15 @@
  * NOT linked — once WhatsApp is linked they return "linked" and refuse to
  * issue anything, so a stranger who finds the URL cannot hijack a linked
  * bot. They are rate limited per IP.
+ *
+ * PUBLIC LANDING PAGE (no login): GET /public serves dashboard/public/
+ * public.html with live public facts filled in (bot name, version, online
+ * state, uptime, plugin/command counts, grouped command list) and
+ * GET /api/public returns the same facts as JSON for the page's live
+ * refresh. GET / stays the authed dashboard. Nothing secret is ever
+ * rendered or returned here: no owner number, no credentials, no session
+ * data, no API keys. The bot's own linked number is shown only if
+ * index.js sets it via dash.setBotNumber().
  */
 
 const crypto = require('node:crypto');
@@ -49,7 +58,7 @@ try {
   QRCode = null; // QR is optional; pairing still works with the code alone.
 }
 
-const VERSION = '1.0.7';
+const VERSION = '1.0.8';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12h
 const COOKIE_NAME = 'aries_session';
 const LOGIN_LIMIT_WINDOW_MS = 15 * 60 * 1000;
@@ -166,6 +175,15 @@ function createServer(deps, options) {
     return { ...pairingState };
   }
 
+  // The bot's own linked number (its public WhatsApp identity), set by
+  // index.js once WhatsApp links. Null until linked — and never the
+  // owner's number, which is never shown on any public surface.
+  let botNumber = null;
+  function setBotNumber(number) {
+    const digits = String(number || '').replace(/[^0-9]/g, '');
+    botNumber = digits || null;
+  }
+
   // ---- sessions (in-memory only) ---------------------------------------
   const sessions = new Map(); // token -> { expiresAt }
   const loginAttempts = new Map(); // ip -> { count, resetAt }
@@ -238,7 +256,7 @@ function createServer(deps, options) {
   }
 
   function authMiddleware(req, res, next) {
-    if (req.path === '/health' || req.path === '/api/login' || req.path === '/api/public-url') return next();
+    if (req.path === '/health' || req.path === '/api/login' || req.path === '/api/public-url' || req.path === '/api/public') return next();
     // Public pairing page API (guarded by link-state + rate limits instead).
     if (req.path.startsWith('/api/pair/')) return next();
     if (req.path.startsWith('/api/')) {
@@ -280,6 +298,77 @@ function createServer(deps, options) {
     } catch { /* fall through */ }
     return pluginStatusList().reduce((n, p) => n + (Array.isArray(p.commands) ? p.commands.length : 0), 0);
   }
+
+  /** Escape a string for safe inclusion in server-rendered HTML. */
+  function escapeHtml(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[c]));
+  }
+
+  /** Short human uptime, e.g. "2h 5m", "3m 12s", "45s". */
+  function formatUptime(seconds) {
+    const s = Math.max(0, Math.floor(Number(seconds) || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${s % 60}s`;
+    return `${s}s`;
+  }
+
+  function connectionLabel(state) {
+    if (state === 'open') return 'Online';
+    if (state === 'connecting') return 'Connecting…';
+    if (state === 'close') return 'Offline';
+    return 'Unknown';
+  }
+
+  /**
+   * Public command list from the loader: enabled plugins only, grouped by
+   * category (sorted), commands + aliases inside each group (sorted,
+   * de-duplicated). Only public facts — name + description, no internals.
+   */
+  function publicCommandGroups() {
+    const groups = new Map(); // category -> Map(name -> description)
+    for (const p of pluginStatusList()) {
+      if (p.enabled === false) continue;
+      const category = String(p.category || 'general');
+      if (!groups.has(category)) groups.set(category, new Map());
+      const list = groups.get(category);
+      const desc = String(p.description || '');
+      for (const name of (Array.isArray(p.commands) ? p.commands : [])) {
+        const n = String(name).toLowerCase();
+        if (!list.has(n)) list.set(n, desc);
+      }
+      for (const alias of Object.keys(p.aliases || {})) {
+        const n = String(alias).toLowerCase();
+        if (!list.has(n)) list.set(n, desc);
+      }
+    }
+    return [...groups.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([category, byName]) => ({
+        category,
+        commands: [...byName.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([name, description]) => ({ name, description })),
+      }));
+  }
+
+  /** Server-rendered grouped command list HTML for the public page. */
+  function renderPublicCommandsHtml(groups) {
+    const prefix = escapeHtml(config.PREFIX || '.');
+    if (!groups.length) return '<p class="muted">No commands loaded yet.</p>';
+    return groups.map((g) => {
+      const items = g.commands.map((c) => {
+        const desc = c.description
+          ? ` <span class="cmd-desc">${escapeHtml(c.description)}</span>` : '';
+        return `<li><code>${prefix}${escapeHtml(c.name)}</code>${desc}</li>`;
+      }).join('');
+      return `<section class="cmd-group"><h3>${escapeHtml(g.category)}</h3>` +
+        `<ul class="cmd-list">${items}</ul></section>`;
+    }).join('');
+  }
   function proposalsList(status) {
     try {
       if (updateManager && typeof updateManager.listProposals === 'function') {
@@ -312,6 +401,58 @@ function createServer(deps, options) {
   app.use(express.static(PUBLIC_DIR));
   app.get('/', (req, res) => {
     res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+  });
+
+  // ---- public landing page (no login) ------------------------------------
+  // GET / is the authed dashboard (login + app), so the public page lives
+  // at /public. The shell is static HTML in dashboard/public/public.html;
+  // the server only fills in live public facts (version, state, uptime,
+  // counts, command list) via {{TOKENS}} on each request, so the raw body
+  // already contains them — no JavaScript needed to read the page. A
+  // small script in the page refreshes the live numbers from /api/public.
+  // Nothing secret is ever rendered here: no owner number, no credentials,
+  // no session data, no API keys.
+  let publicTemplateCache = null; // { mtimeMs, template }
+  function publicTemplate() {
+    const file = path.join(PUBLIC_DIR, 'public.html');
+    let stat;
+    try {
+      stat = fs.statSync(file);
+    } catch {
+      return null;
+    }
+    if (publicTemplateCache && publicTemplateCache.mtimeMs === stat.mtimeMs) {
+      return publicTemplateCache.template;
+    }
+    const template = fs.readFileSync(file, 'utf8');
+    publicTemplateCache = { mtimeMs: stat.mtimeMs, template };
+    return template;
+  }
+
+  app.get('/public', (req, res) => {
+    const template = publicTemplate();
+    if (template === null) {
+      return res.status(500).send('Public page is not available.');
+    }
+    const groups = publicCommandGroups();
+    const commandTotal = groups.reduce((n, g) => n + g.commands.length, 0);
+    const uptimeSeconds = Math.floor((Date.now() - startedAt) / 1000);
+    const botNumberRow = botNumber
+      ? `<p><span class="kv-key">Bot number</span> <span class="kv-val" id="botNumber">+${escapeHtml(botNumber)}</span></p>`
+      : '';
+    const html = template
+      .replaceAll('{{ARIES_BOT_NAME}}', escapeHtml(config.BOT_NAME || 'ARIES MD'))
+      .replaceAll('{{ARIES_VERSION}}', escapeHtml(version))
+      .replaceAll('{{ARIES_PREFIX}}', escapeHtml(config.PREFIX || '.'))
+      .replaceAll('{{ARIES_STATE}}', escapeHtml(connectionLabel(connectionState)))
+      .replaceAll('{{ARIES_STATE_CLASS}}', connectionState === 'open' ? 'ok' : (connectionState === 'connecting' ? 'warn' : 'bad'))
+      .replaceAll('{{ARIES_UPTIME}}', escapeHtml(formatUptime(uptimeSeconds)))
+      .replaceAll('{{ARIES_PLUGIN_COUNT}}', String(pluginStatusList().length))
+      .replaceAll('{{ARIES_COMMAND_COUNT}}', String(commandTotal))
+      .replaceAll('{{ARIES_BOT_NUMBER_ROW}}', botNumberRow)
+      .replaceAll('{{ARIES_COMMANDS}}', renderPublicCommandsHtml(groups));
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
   });
 
 
@@ -448,6 +589,30 @@ function createServer(deps, options) {
   app.get('/api/public-url', (req, res) => {
     const pub = getPublicUrl();
     res.json({ url: pub.url, source: pub.source, port: pub.port, host: pub.host || null });
+  });
+
+  // ---- public landing data (no auth, no secrets — like /health) ---------
+  // Powers the live refresh on GET /public. Only safe, public facts:
+  // bot name, version, online state, uptime, plugin/command counts and
+  // the command list. Never: owner number, credentials, session data,
+  // API keys.
+  app.get('/api/public', (req, res) => {
+    const groups = publicCommandGroups();
+    res.json({
+      botName: config.BOT_NAME || 'ARIES MD',
+      version,
+      connection: connectionState,
+      online: connectionState === 'open',
+      uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+      plugins: { count: pluginStatusList().length },
+      commands: {
+        count: groups.reduce((n, g) => n + g.commands.length, 0),
+        groups,
+      },
+      botNumber: botNumber,
+      prefix: config.PREFIX || '.',
+      timestamp: new Date().toISOString(),
+    });
   });
 
   // ---- login -----------------------------------------------------------
@@ -827,6 +992,7 @@ function createServer(deps, options) {
     getConnectionState,
     setPairingState,
     getPairingState,
+    setBotNumber,
     getPublicUrl,
     setDetectedPublicUrl,
     setPublicUrlListener,

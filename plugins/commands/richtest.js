@@ -15,6 +15,7 @@
  */
 
 const { sendRichHtml, getStoredRichVariant } = require('../../lib/richHtmlSend');
+const { resolveThemeName } = require('../../lib/richThemes');
 
 const TEST_HTML = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
   '<style>body{font-family:system-ui,sans-serif;background:#14100a;color:#f5eeda;padding:16px;margin:0}' +
@@ -35,15 +36,18 @@ module.exports = {
     try {
       const cfg = ctx.config || {};
       const variant = await getStoredRichVariant(ctx.db);
+      let themeName;
+      try { themeName = await resolveThemeName(ctx.db); } catch (_) { themeName = undefined; }
       const res = await sendRichHtml(ctx.sock, ctx.chatId, {
         title: (cfg.BOT_NAME || 'ARIES MD') + ' — Rich test',
         html: TEST_HTML,
-        fallbackText: '✚ ARIES MD — Rich test: the inline card did not render on this client. Current variant: ' + variant + '. Try .richvariant to switch it.',
+        fallbackText: '✚ ARIES MD — Rich test: the inline card did not render on this client. Current variant: ' + variant + (themeName ? '. Theme: ' + themeName + '.' : '') + ' Try .richvariant to switch it.',
         fileName: 'aries-rich-test.html',
         variant,
+        ...(themeName ? { themeName } : {}),
       });
       if (!res.ok && res.method !== 'document-fallback') {
-        await ctx.reply('❌ The test card failed validation and was not sent. Current variant: ' + variant + '.');
+        await ctx.reply('❌ The test card failed validation and was not sent. Current variant: ' + variant + (themeName ? ', theme: ' + themeName : '') + '.');
       }
     } catch (err) {
       try { await ctx.reply('❌ Could not send the Rich test card. Please try again.'); } catch (_) {}

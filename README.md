@@ -381,6 +381,37 @@ The image is `node:24-alpine`, runs as a non-root user, and health-checks
    `PANEL_PORT`) now wins over `PORT`. Don't copy `.env.example` to
    `.env` with `PORT=3000` — leave `PORT` unset on panels.
 
+## What's new in 1.0.8
+
+- **Text menu redesigned (menu 1)** — the `.menu` text menu now shows
+  a bot-info header (version, prefix, uptime, status, bot and owner
+  numbers, menu mode) followed by a WhatsApp "Read more" collapse, then
+  8 categories with one command per line (` ⇛ .ping`). The list is built
+  from the real plugin loader, so new commands appear automatically.
+- **Rich themes** — `.richtheme hacker|classic|neon|vapor|arcade|glass|auto`
+  (owner-only). `auto` (the default) picks a different look for every
+  card. The classic theme keeps the dark/gold menu look.
+- **Menu appearance 2 = every command as a Rich card** — with
+  `.menuappearance 2`, plain-text command replies are now sent as themed
+  Rich HTML cards (title = the command). Media replies stay native
+  WhatsApp media; menu 1 stays plain text.
+- **Status fixes** — the auto-view/auto-react recipe was audited against
+  the working reference: the `readMessages` key, stub skipping, dedupe
+  and react target were already correct; the missing piece was a
+  `sendReceipts` fallback (added). Auto-react stays OFF by default
+  (same as the reference) — run `.autoreact on` to enable it.
+  Out-of-view delay is now honoured (default 30s). New `.statusdiag`
+  shows toggles, the last status event, and viewed/reacted counts.
+- **New commands** — `.play` (YouTube audio via yt-dlp, `.stop` cancels),
+  `.schedule` (owner-only timed messages), `.remind` (personal
+  reminders), and the autostatus suite (`.addstatus` / `.liststatus` /
+  `.delstatus` / `.setatime` / `.statusqueue` / `.clearstatusqueue` /
+  `.testpost`). Scheduled jobs persist in the database and survive
+  restarts. Total: 58 plugins, 76 commands.
+- **Public page** — the dashboard now has a no-login landing page at
+  `/public` (bot state, version, uptime, command list, links to `/pair`
+  and the dashboard login). No secrets are shown.
+
 ## What's new in 1.0.7
 
 - **Rich HTML now uses the proven card shape** — 1.0.5/1.0.6 cards
