@@ -1,12 +1,14 @@
 'use strict';
 /**
- * ARIES MD 1.0.18 — CALLS (owner only, category "lab").
+ * ARIES MD 1.0.21 — CALLS (owner only, category "lab").
  *
  * The owner controls for lib/callAssistant.js:
  *   .addkey <key>            save a Groq API key (DM only, see below)
  *   .addkey status|remove
- *   .callassistant on|off|status|delay <0-30>
+ *   .callassistant on|off|status|delay <0-30>|minutes <1-15>
+ *   .callassistant audience everyone|contacts|allowlist
  *   .callallow <number> | list | remove <number>
+ *   .callblock <number> | list | remove <number>   (.callunblock <number>)
  *   .calldiag
  *
  * .addkey safety, in order: the command message is deleted for everyone
@@ -133,8 +135,48 @@ async function addkey(ctx) {
   ].join('\n'));
 }
 
+const audienceLines = (db) => [
+  `📞 Who the assistant may answer: *${calls.audienceLabel(calls.getAudience(db))}*`,
+  '',
+  '• *allowlist* (the default) — only your .callallow numbers. Updating never switches this by itself.',
+  '• *contacts* — numbers the bot really knows, plus the allowlist.',
+  '• *everyone* — any 1:1 voice or video caller, even a stranger, even a hidden number.',
+  '',
+  `⚠️ Contacts, honestly: ${calls.CONTACTS_SOURCE_TEXT}. The bot knows ${calls.knownNumberSet(db).size} number(s) right now — .calldiag shows it.`,
+  'In every mode: group calls are never answered, .callblock numbers are left ringing, your phone rings first for the delay, one call at a time, about 3 minutes, she says she is ALMEER\'s AI assistant, and contacts/everyone callers first hear that the call is recorded and transcribed. A hidden (LID) number cannot be matched against the blocklist — WhatsApp hid it.',
+  'Free Groq is guarded: near ~90 counted AI turns in a Nairobi day, or after a Groq 429, later calls take voicemail and you are told once.',
+  '',
+  'Change it: .callassistant audience everyone',
+  'Or: .callassistant audience contacts · .callassistant audience allowlist',
+];
+
+async function audienceCommand(ctx) {
+  const raw = (ctx.args || [])[1];
+  if (raw === undefined) { await plain(ctx, audienceLines(ctx.db).join('\n')); return; }
+  const saved = calls.setAudience(ctx.db, raw);
+  if (!saved) {
+    await plain(ctx, '⚠️ Choose one: .callassistant audience everyone | contacts | allowlist');
+    return;
+  }
+  const on = calls.isEnabled(ctx.db);
+  const lines = [`✅ Audience set to *${saved}* — ${calls.audienceLabel(saved)}.`];
+  if (saved === 'everyone') {
+    lines.push('Any 1:1 voice or video caller will be answered after your delay — strangers and hidden (LID) numbers included. Group calls and .callblock numbers still ring on your phone, never rejected. She identifies as ALMEER\'s AI assistant, callers hear the recording notice first, calls stay about 3 minutes, and private details about you are never revealed.',
+      '⚠️ Two honest limits: a hidden number cannot be blocklisted (WhatsApp hid it), and free Groq is roughly ~100 AI turns a day — near the guard, later calls take voicemail and you get one DM.');
+  } else if (saved === 'contacts') {
+    lines.push(`⚠️ Contacts means ${calls.CONTACTS_SOURCE_TEXT}.`,
+      `The bot knows ${calls.knownNumberSet(ctx.db, ctx.sock).size} number(s) right now. If someone you expect is not answered, .callallow their number or have them message you once in a 1:1 chat.`);
+  } else {
+    lines.push('Only your .callallow numbers, exactly like before. Everyone else rings on your phone.');
+  }
+  lines.push(on ? 'The assistant is ON, so this applies from the next call.'
+    : '⚠️ The assistant is still OFF — turn it on with .callassistant on');
+  await plain(ctx, lines.join('\n'));
+}
+
 async function callassistant(ctx) {
   const sub = String((ctx.args || [])[0] || 'status').toLowerCase();
+  if (sub === 'audience' || sub === 'who') return audienceCommand(ctx);
   if (sub === 'delay') {
     const raw = (ctx.args || [])[1];
     if (raw === undefined) {
@@ -148,8 +190,22 @@ async function callassistant(ctx) {
       ? '⚠️ Give seconds between 0 and 30. Example: .callassistant delay 3'
       : `✅ Answer delay set to *${saved} seconds*.\n`
         + (saved === 0
-          ? 'The bot answers allowlisted calls instantly — you will barely see it ring.'
+          ? 'The bot answers calls in your audience instantly — you will barely see it ring.'
           : `Your phone rings ${saved}s first. Answer it yourself in that window and the bot never touches it; leave it and the assistant picks up.`));
+    return;
+  }
+  if (sub === 'minutes') {
+    const raw = (ctx.args || [])[1];
+    if (raw === undefined) {
+      await plain(ctx, `📞 AI call length: *about ${calls.getCallMinutes(ctx.db)} minutes*, up to 20 AI turns.\n`
+        + '3 minutes is the default. She asks name, message and one key detail, confirms, asks "anything else?" once, and closes warmly on okay/sawa/hapana or a short silence — the caller never has to say bye. About 30s before the limit she wraps up, and the limit itself closes between exchanges, never mid-sentence.\n'
+        + 'Change it: .callassistant minutes 10  (1 to 15)');
+      return;
+    }
+    const saved = calls.setCallMinutes(ctx.db, raw);
+    await plain(ctx, saved === null
+      ? '⚠️ Give whole minutes between 1 and 15. Example: .callassistant minutes 10'
+      : `✅ AI calls may now run *about ${saved} minutes* (up to 20 turns). The limit is checked between exchanges, so nobody is cut off mid-sentence.`);
     return;
   }
   if (sub === 'on' || sub === 'off') {
@@ -163,11 +219,15 @@ async function callassistant(ctx) {
     await plain(ctx, [
       '📞 Call assistant ON.',
       `Mode: ${info ? 'AI receptionist (Groq key set)' : 'voicemail (no Groq key — .addkey adds the AI)'}`,
-      list.length
-        ? `Answering only: ${list.map((d) => `+${d}`).join(', ')}`
-        : '⚠️ The allowlist is empty, so NOBODY will be answered yet. Add a number: .callallow 2547XXXXXXXX',
+      `Audience: ${calls.audienceLabel(calls.getAudience(ctx.db))} (.callassistant audience everyone|contacts|allowlist)`,
+      calls.getAudience(ctx.db) === 'allowlist'
+        ? (list.length
+          ? `Answering only: ${list.map((d) => `+${d}`).join(', ')}`
+          : '⚠️ The allowlist is empty, so NOBODY will be answered yet. Add a number: .callallow 2547XXXXXXXX — or open it up: .callassistant audience everyone')
+        : `Blocklist: ${calls.getBlocklist(ctx.db).length} number(s) left ringing in every mode (.callblock <number>). Known contacts: ${calls.knownNumberSet(ctx.db, ctx.sock).size}.`, 
       `Answer delay: ${calls.getAnswerDelay(ctx.db)}s — your phone rings first; answer it yourself and the bot stands down.`,
-      'Video calls are answered with the ALMEER logo, no camera. Everyone else and group calls are left ringing — never rejected. Calls YOU make are never touched.',
+      `AI conversation: up to 20 turns / about ${calls.getCallMinutes(ctx.db)} minutes (3 by default; .callassistant minutes <1-15>). A complete message earns one "anything else?", then okay/sawa or a short silence closes it warmly — the model itself can never hang up.`,
+      'Video calls are answered with the ALMEER logo, no camera. Anyone outside the audience, blocked numbers and group calls are left ringing — never rejected. Calls YOU make are never touched.',
       'Check the host can really do calls with .calldiag before the first test.',
     ].join('\n'));
     return;
@@ -177,10 +237,15 @@ async function callassistant(ctx) {
   await plain(ctx, [
     `📞 Call assistant: ${calls.isEnabled(ctx.db) ? '🟢 ON' : '⚪ OFF'}`,
     `Mode: ${info ? `AI receptionist (key ${calls.maskKey(info.key)})` : 'voicemail (no Groq key)'}`,
-    `Allowlist: ${list.length ? list.map((d) => `+${d}`).join(', ') : 'empty'}`,
-    `Answer delay: ${calls.getAnswerDelay(ctx.db)}s (.callassistant delay <0-30>) · video: ALMEER logo, no camera`, 
+    `Audience: ${calls.audienceLabel(calls.getAudience(ctx.db))}`,
+    `Allowlist: ${list.length ? list.map((d) => `+${d}`).join(', ') : 'empty'} · blocklist: ${calls.getBlocklist(ctx.db).length} · known contacts: ${calls.knownNumberSet(ctx.db, ctx.sock).size}`,
+    (() => { const u = calls.getDailyUsage(ctx.db); const q = calls.quotaState(ctx.db);
+      return `Today (Nairobi): ${u.aiCalls} AI call(s) · ${u.voicemailCalls} voicemail · ${u.aiTurns}/${q.limit} AI turns${q.exhausted ? ' — AI paused until midnight, voicemail only' : ''}`; })(),
+    `Answer delay: ${calls.getAnswerDelay(ctx.db)}s (.callassistant delay <0-30>) · video: ALMEER logo, no camera`,
+    `AI length: up to 20 turns / about ${calls.getCallMinutes(ctx.db)} minutes (.callassistant minutes <1-15>)`,
     '',
-    '.callassistant on|off · .callallow <number> · .callallow list · .callallow remove <number>',
+    '.callassistant on|off|audience everyone|contacts|allowlist|delay|minutes',
+    '.callallow <number> · .callblock <number> · .callblock list · .callblock remove <number>',
     '.addkey <key> (private chat only) · .calldiag',
   ].join('\n'));
 }
@@ -227,21 +292,67 @@ async function callallow(ctx) {
         : 'The assistant is still OFF — turn it on with .callassistant on'));
 }
 
+async function callblock(ctx) {
+  const args = ctx.args || [];
+  // .callunblock <number> is the same door, remove implied.
+  if (ctx.command === 'callunblock') {
+    return callblock({ ...ctx, command: 'callblock', args: ['remove', ...args] });
+  }
+  const sub = String(args[0] || 'list').toLowerCase();
+  if (sub === 'list') {
+    const list = calls.getBlocklist(ctx.db);
+    await plain(ctx, list.length
+      ? `🚫 *Numbers the assistant will never answer*\n${list.map((d, i) => `${i + 1}. +${d}`).join('\n')}\n\nThey ring on your phone like normal in EVERY audience mode — never rejected, never answered. Remove one: .callblock remove <number>`
+      : '🚫 The call blocklist is empty.\nBlock a number in every mode: .callblock 2547XXXXXXXX');
+    return;
+  }
+  if (sub === 'remove' || sub === 'del' || sub === 'delete' || sub === 'unblock') {
+    const digits = calls.normaliseNumber(args[1]);
+    if (!digits) {
+      await plain(ctx, 'Usage: .callblock remove 2547XXXXXXXX (full country code, no leading 0)');
+      return;
+    }
+    const before = calls.getBlocklist(ctx.db);
+    const list = calls.removeBlocked(ctx.db, digits);
+    await plain(ctx, before.includes(digits)
+      ? `✅ +${digits} unblocked. Whether they are answered now depends on your audience (${calls.getAudience(ctx.db)}). (${list.length} blocked number(s) left)`
+      : `+${digits} was not on the blocklist.`);
+    return;
+  }
+  const digits = calls.normaliseNumber(args[0]);
+  if (!digits) {
+    await plain(ctx, [
+      '⚠️ Give the full number with its country code, no leading 0.',
+      'Example: .callblock 2547XXXXXXXX',
+      'A local 07… number can never match the number WhatsApp shows for a caller, so it is refused rather than saved as a dead entry.',
+    ].join('\n'));
+    return;
+  }
+  const before = calls.getBlocklist(ctx.db);
+  const list = calls.addBlocked(ctx.db, digits);
+  await plain(ctx, before.includes(digits)
+    ? `+${digits} is already blocked.`
+    : `🚫 +${digits} blocked (${list.length} number(s)). Their calls ring on your phone like normal in every mode — the blocklist beats everyone, contacts and the allowlist, and the call is never rejected for them to see.`
+      + (calls.getAllowlist(ctx.db).includes(digits)
+        ? '\nNote: they are also on your .callallow list; the block wins until you .callblock remove them.' : ''));
+}
+
 module.exports = {
   name: 'calls',
   category: 'lab',
-  commands: ['addkey', 'callassistant', 'callallow', 'calldiag'],
-  aliases: {},
-  description: 'Owner only. WhatsApp voice and video call assistant (ALMEER logo, no camera): voicemail, or an AI receptionist with a validated Groq key. Usage: .calldiag · .addkey <key> · .callallow <number> · .callassistant on|off|delay <seconds>',
+  commands: ['addkey', 'callassistant', 'callallow', 'callblock', 'calldiag'],
+  aliases: { callunblock: 'callblock' },
+  description: 'Owner only. WhatsApp voice and video call assistant (ALMEER logo, no camera): voicemail, or an AI receptionist with a validated Groq key, for the allowlist, known contacts, or everyone. Usage: .calldiag · .addkey <key> · .callallow <number> · .callblock <number> · .callassistant on|off|audience everyone|contacts|allowlist|delay <seconds>|minutes <1-15>',
   ownerOnly: true,
   execute: async (ctx) => {
     if (ctx.command === 'addkey') return addkey(ctx);
     if (ctx.command === 'callassistant') return callassistant(ctx);
     if (ctx.command === 'callallow') return callallow(ctx);
+    if (ctx.command === 'callblock' || ctx.command === 'callunblock') return callblock(ctx);
     if (ctx.command === 'calldiag') {
-      const d = await calls.buildDiag(ctx.db);
+      const d = await calls.buildDiag(ctx.db, ctx.sock);
       return plain(ctx, calls.formatDiag(d));
     }
-    return plain(ctx, '📞 .calldiag · .addkey <key> · .callallow <number> · .callassistant on|off|status');
+    return plain(ctx, '📞 .calldiag · .addkey <key> · .callallow <number> · .callblock <number> · .callassistant on|off|status|audience');
   },
 };

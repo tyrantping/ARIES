@@ -1,6 +1,6 @@
 'use strict';
 /**
- * ARIES MD 1.0.14 — LAB (owner only, one plugin, category "lab").
+ * ARIES MD LAB — 1.0.14 tests + 1.0.22 Phase 1 (owner only, one plugin, category "lab").
  *
  * Live tests for WhatsApp features Baileys 7.2.0 can send but ARIES has
  * never proven on a phone. Nothing here is a finished feature and nothing
@@ -31,6 +31,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const labCapture = require('../../lib/labCapture');
+const labResponses = require('../../lib/labResponses');
+const statusDiary = require('../../lib/statusDiary');
 const { resolveEffectiveOwnerJid } = require('../../auth/owner');
 
 const ASSETS = path.join(__dirname, '..', '..', 'assets', 'lab');
@@ -39,7 +41,7 @@ function asset(name) {
   if (!cache[name]) cache[name] = fs.readFileSync(path.join(ASSETS, name));
   return cache[name];
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let sleep = (ms) => new Promise((r) => setTimeout(r, ms)); // let: tests shorten .livetest
 const plain = (ctx, text) => ctx.reply(text, { plain: true });
 const isGroupChat = (ctx) => !!ctx.isGroup || String(ctx.chatId || '').endsWith('@g.us');
 const sentId = (m) => (m && m.key && m.key.id) || '(no id returned)';
@@ -127,6 +129,22 @@ const LAB_LIST = [
   ['.copytest [text]', 'copy-button card'],
   ['.albumtest', '3 pictures as one album'],
   ['.labcapture on|off|show|clear', 'record the real shape of incoming special messages'],
+  ['— 1.0.22 Phase 1 —', 'new tests below (PHASE1-TEST-GUIDE.md)'],
+  ['.sheettest', 'tappable list sheet; tap a row and ARIES says what you picked'],
+  ['.accounthealth', 'is WhatsApp restricting this number? raw answer + plain verdict'],
+  ['.livetest', 'one message edited live every 3 seconds (scoreboard)'],
+  ['.datepoll [s]', 'EXPERIMENT: poll options carrying real dates (s = seconds variant)'],
+  ['.loctest', 'Send location button; share a pin and ARIES reads it back'],
+  ['.addresstest', 'LONG SHOT: address form button (not in Baileys 7.2.0)'],
+  ['.sharehistory <number>', 'in a group: share recorded group history to one member'],
+  ['— 1.0.23 Phase 2 Status Empire —', 'PHASE2-TEST-GUIDE.md'],
+  ['.closefriendstest <number> [custom]', 'EXPERIMENT: purple-ring inner-circle status, test number only'],
+  ['.statuslinktest <number> [url]', 'EXPERIMENT: immersive status link card'],
+  ['.statusviewers', 'own-status diary since boot (views/reactions/replies WhatsApp delivered)'],
+  ['.statusdiary', 'same diary, summary'],
+  ['.channelstats [channel jid/link code]', 'channel subscribers + views/reactions seen since boot'],
+  ['.channelstatuscapture', 'capture-first: learn real channel-status shape'],
+  ['.collage [number]', 'ALMEER collage status'],
 ];
 
 /* ------------------------------ handlers ------------------------------ */
@@ -134,14 +152,14 @@ const LAB_LIST = [
 async function cmdLab(ctx) {
   const s = labCapture.status();
   await plain(ctx, [
-    '🧪 *ARIES MD LAB — 1.0.14* (owner only)',
+    '🧪 *ARIES MD LAB — 1.0.23* (owner only)',
     `Baileys: ${baileysVersion()} · capture: ${s.enabled ? 'ON' : 'off'} · seen ${s.seen} · kept ${s.kept} · stored ${s.stored}/${s.max}`,
     '',
     ...LAB_LIST.map(([c, d]) => `${c}\n   ${d}`),
     '',
     'Safe defaults: chat tests land in THIS chat, so use your own test chat/group. '
       + 'Status tests go to you only unless you add one test number. '
-      + 'Order, screenshots and what each outcome means: LAB-TEST-GUIDE.md in the bot file.',
+      + 'Order, screenshots and what each outcome means: LAB-TEST-GUIDE.md (1.0.14) and PHASE1-TEST-GUIDE.md (1.0.22) in the bot file.',
     '_Commands are rate limited (10 per 10 seconds) — pace the tests._',
   ].join('\n'));
 }
@@ -438,6 +456,316 @@ async function cmdCapture(ctx) {
   return plain(ctx, `🧪 .labcapture on|off|show [n]|clear — now ${s.enabled ? 'ON' : 'off'}, seen ${s.seen}, kept ${s.kept}, stored ${s.stored}/${s.max}.`);
 }
 
+/* ------------------------- 1.0.22 Phase 1 ------------------------- */
+/**
+ * Seven more owner-only live tests. Verified against the installed
+ * Baileys 7.2.0 before building: typed single_select / send_location,
+ * getInteractiveResponse, sendGroupHistory, fetchAccountReachoutTimelock,
+ * fetchNewChatMessageCap, message edit. Two are honest experiments:
+ * .datepoll (proto carries optionDatetime, the typed helper strips it,
+ * so the raw message is built by hand) and .addresstest (address_message
+ * is NOT a 7.2.0 button; the generic name+params path is the long shot).
+ */
+
+const SHEET_SECTIONS = [
+  {
+    title: '✧ᴀʟᴍᴇᴇʀ✧ Music',
+    rows: [
+      { id: 'lab_sheet_play', title: 'Play a song', description: 'Would open .play' },
+      { id: 'lab_sheet_alma', title: 'ALMA MUSIC', description: 'Your sound. Your world.' },
+    ],
+  },
+  {
+    title: 'ARIES MD',
+    rows: [
+      { id: 'lab_sheet_status', title: 'Status tools', description: 'Auto view / auto react' },
+      { id: 'lab_sheet_calls', title: 'Call assistant', description: 'The AI receptionist' },
+      { id: 'lab_sheet_lab', title: 'Lab', description: 'More experiments' },
+    ],
+  },
+];
+
+async function cmdSheet(ctx) {
+  // single_select is a call-to-action button: it must be ALONE, never
+  // mixed with quick_reply (WhatsApp drops mixed sets).
+  const sent = await ctx.sock.sendMessage(ctx.chatId, {
+    interactive: {
+      body: '✧ᴀʟᴍᴇᴇʀ✧ — tap Open menu and pick one row',
+      footer: 'ARIES MD LAB 1.0.22',
+      nativeFlow: {
+        buttons: [{ type: 'single_select', title: 'Open menu', sections: SHEET_SECTIONS }],
+      },
+    },
+  });
+  labResponses.arm(ctx.chatId, 'sheet', { messageId: sent && sent.key && sent.key.id });
+  await plain(ctx, `🧪 List sheet sent (2 sections, 5 rows), id ${sentId(sent)}. This chat is armed for 10 minutes.\n`
+    + '📸 Screenshot: (1) the card with the Open menu button, (2) the sheet opened, '
+    + '(3) after you tap a row — ARIES should answer here saying exactly what you picked. '
+    + 'That answer is the real pass. No card at all, or a card whose tap answers nothing, is also a result — screenshot it.');
+}
+
+const HISTORY_MIN = 3;
+
+async function cmdShareHistory(ctx) {
+  if (!isGroupChat(ctx)) {
+    return plain(ctx, '❌ .sharehistory only works inside a group. Nothing was sent.');
+  }
+  const target = phoneJid((ctx.args || [])[0]);
+  if (!target) {
+    return plain(ctx, '🧪 Usage: .sharehistory 2547XXXXXXXX — the ONE member who should receive the history. '
+      + 'They must already be in this group, and WhatsApp only allows this for group admins. Nothing was sent.');
+  }
+  if (!ctx.sock || typeof ctx.sock.sendGroupHistory !== 'function') {
+    return plain(ctx, '❌ This Baileys build has no sendGroupHistory. Nothing was sent.');
+  }
+  const messages = labResponses.groupMessages(ctx.chatId);
+  if (messages.length < HISTORY_MIN) {
+    return plain(ctx, `🧪 Not enough history yet: ARIES has recorded ${messages.length} message(s) in this group since it last started `
+      + `(in memory only, max ${labResponses.MAX_PER_GROUP} per group, view-once never recorded). `
+      + 'Baileys has no message store and a restart empties this one, so there is no older history to share — I will not pretend otherwise.\n'
+      + 'Send a few messages in this group first (from both phones if you can), then retry .sharehistory. Nothing was sent now.');
+  }
+  // Membership is checked by WhatsApp/Baileys against the live roster
+  // (LID groups included); a non-member comes back as an exact error.
+  const result = await ctx.sock.sendGroupHistory(ctx.chatId, [target], messages, {});
+  const shared = result && Array.isArray(result.sharedMessageKeys) ? result.sharedMessageKeys.length : null;
+  await plain(ctx, `🧪 Group history sent to ${maskJid(target)} only: offered ${messages.length} recorded message(s)`
+    + `${shared === null ? '' : `, WhatsApp bundled ${shared}`}, bundle id ${sentId(result && result.bundle)}.\n`
+    + (result && result.noticeError
+      ? `⚠️ The history bundle went out, but the group notice failed (that does not undo the bundle): ${errorText(result.noticeError)}\n`
+      : `Notice: ${result && result.notice ? `sent (${sentId(result.notice)})` : 'none returned'}.\n`)
+    + '📸 Screenshot on the RECEIVING phone: do the old messages appear in the group, with a history notice? '
+    + 'Best proof is a number that joined after those messages were sent. Nothing appearing is also the answer.');
+}
+
+function rawLine(label, value) {
+  let s;
+  try { s = JSON.stringify(value); } catch { s = String(value); }
+  return `${label}: ${s === undefined ? '(nothing returned)' : s}`;
+}
+
+function healthVerdict(lock, cap) {
+  const bits = [];
+  if (lock && lock.isActive) {
+    bits.push(`🔴 RESTRICTED: WhatsApp has an active reach-out time lock on this number`
+      + `${lock.enforcementType ? ` (${lock.enforcementType})` : ''}`
+      + `${lock.timeEnforcementEnds ? `, ending ${new Date(lock.timeEnforcementEnds).toISOString()}` : ''}. `
+      + 'Messaging new people (and possibly calls) can be blocked until then — slow right down, do not mass-message.');
+  } else if (lock) {
+    bits.push('🟢 No active reach-out time lock.');
+  }
+  const status = cap && cap.capping_status;
+  if (status === 'CAPPED') bits.push('🔴 New-chat cap: CAPPED — WhatsApp is limiting messages to new chats right now.');
+  else if (status === 'FIRST_WARNING' || status === 'SECOND_WARNING') {
+    bits.push(`🟠 New-chat cap: ${status} — a warning, not yet capped. Ease off new numbers.`);
+  } else if (status === 'NONE') bits.push('🟢 New-chat cap: NONE.');
+  else if (cap) bits.push('⚪ New-chat cap: WhatsApp returned no capping_status (sparse answer — common on personal accounts, not proof either way).');
+  return bits;
+}
+
+async function cmdAccountHealth(ctx) {
+  // Two separate questions, wrapped separately: one refusing must not
+  // hide the other's answer. Raw values are printed, never dressed up.
+  let lock = null; let lockError = null; let cap = null; let capError = null;
+  try {
+    if (typeof ctx.sock.fetchAccountReachoutTimelock !== 'function') throw new Error('fetchAccountReachoutTimelock missing in this Baileys');
+    lock = await ctx.sock.fetchAccountReachoutTimelock();
+  } catch (err) { lockError = err; }
+  try {
+    if (typeof ctx.sock.fetchNewChatMessageCap !== 'function') throw new Error('fetchNewChatMessageCap missing in this Baileys');
+    cap = await ctx.sock.fetchNewChatMessageCap();
+  } catch (err) { capError = err; }
+  const verdict = healthVerdict(lock, cap);
+  await plain(ctx, [
+    '🧪 *Account health* — what WhatsApp itself says about this number',
+    '',
+    ...(verdict.length ? verdict : ['⚪ Neither question got an answer — see the exact errors below.']),
+    '',
+    lockError ? `Reach-out lock: ❌ ${errorText(lockError)}` : rawLine('Reach-out lock (raw)', lock),
+    capError ? `New-chat cap: ❌ ${errorText(capError)}` : rawLine('New-chat cap (raw)', cap),
+    '',
+    'Honest limits: these are WhatsApp\'s business/reach-out signals. A personal account often gets '
+      + 'empty or sparse answers, and green here is NOT a promise the number can never be banned — '
+      + 'it only means no lock/cap is reported right now.',
+    '📸 Screenshot this whole message.',
+  ].join('\n'));
+}
+
+/** A wall-clock time in Nairobi (UTC+3, no daylight saving), days ahead. */
+function nairobiAt(daysAhead, hour, minute, now) {
+  const n = new Date((now || Date.now()) + 3 * 3600 * 1000); // Nairobi wall clock, read as UTC
+  return Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate() + daysAhead,
+    hour - 3, minute || 0, 0, 0);
+}
+
+function datePollOptions(now) {
+  const fmt = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Nairobi', weekday: 'short', day: 'numeric', month: 'short',
+    hour: 'numeric', minute: '2-digit', hour12: true,
+  });
+  return [[1, 19], [2, 19], [3, 15]].map(([d, h]) => {
+    const ms = nairobiAt(d, h, 0, now);
+    // The name carries the date in words on purpose: if WhatsApp ignores
+    // optionDatetime, the poll is still readable — and visibly plain.
+    return { optionName: fmt.format(new Date(ms)), ms };
+  });
+}
+
+async function cmdDatePoll(ctx) {
+  const seconds = ['s', 'sec', 'seconds'].includes(String((ctx.args || [])[0] || '').toLowerCase());
+  const options = datePollOptions();
+  const { generateWAMessageFromContent } = require('@whiskeysockets/baileys');
+  const msg = generateWAMessageFromContent(ctx.chatId, {
+    messageContextInfo: { messageSecret: crypto.randomBytes(32) },
+    pollCreationMessageV3: {
+      name: '✧ᴀʟᴍᴇᴇʀ✧ — when shall we meet?',
+      selectableOptionsCount: 1,
+      pollContentType: 1, // TEXT — the proto has no DATE type; the date rides on each option
+      options: options.map((o) => ({
+        optionName: o.optionName,
+        optionDatetime: seconds ? Math.floor(o.ms / 1000) : o.ms,
+      })),
+    },
+  }, { userJid: ctx.sock.user && ctx.sock.user.id });
+  await ctx.sock.relayMessage(ctx.chatId, msg.message, {
+    messageId: msg.key.id,
+    additionalNodes: [{ tag: 'meta', attrs: { polltype: 'creation' } }],
+  });
+  await plain(ctx, `🧪 Date poll EXPERIMENT sent (${seconds ? 'seconds' : 'milliseconds'} variant), id ${msg.key.id}.\n`
+    + `Options: ${options.map((o) => o.optionName).join(' · ')} (Nairobi time)\n`
+    + '⚠️ Baileys\' normal poll helper strips the date off each option, so this message was built raw. '
+    + 'WhatsApp may show real date options (calendar look), a plain text poll with the dates as words, or drop it.\n'
+    + '📸 Screenshot the poll as it renders, then vote once. Plain text? Try the other unit once: '
+    + (seconds ? '.datepoll' : '.datepoll s') + ' — and screenshot that too.');
+}
+
+async function cmdLoc(ctx) {
+  const sent = await ctx.sock.sendMessage(ctx.chatId, {
+    interactive: {
+      body: '✧ᴀʟᴍᴇᴇʀ✧ — tap the button and share a pin (Nairobi is fine, it does not have to be where you are)',
+      footer: 'ARIES MD LAB 1.0.22',
+      nativeFlow: { buttons: [{ type: 'send_location', text: 'Send location' }] },
+    },
+  });
+  labResponses.arm(ctx.chatId, 'location', { messageId: sent && sent.key && sent.key.id });
+  await plain(ctx, `🧪 Send-location button sent, id ${sentId(sent)}. This chat is armed for 10 minutes.\n`
+    + '📸 Screenshot: (1) the button, (2) what WhatsApp opens when you tap it, (3) after sending a pin — '
+    + 'ARIES should read the coordinates back here. Use your own test chat: the pin you send is printed in this chat.');
+}
+
+async function cmdAddress(ctx) {
+  let sent;
+  try {
+    // address_message is NOT a typed Baileys 7.2.0 button. The builder
+    // does accept a generic { name, params } button, so this is the one
+    // honest long shot — labelled, with the exact error if it is refused.
+    sent = await ctx.sock.sendMessage(ctx.chatId, {
+      interactive: {
+        body: '✧ᴀʟᴍᴇᴇʀ✧ — address form test (long shot)',
+        footer: 'ARIES MD LAB 1.0.22',
+        nativeFlow: {
+          buttons: [{ name: 'address_message', params: { display_text: 'Add address', id: 'lab_address' } }],
+        },
+      },
+    });
+  } catch (err) {
+    return plain(ctx, '🧪❌ .addresstest LONG SHOT refused before/at send.\n'
+      + `Exact error: ${errorText(err)}\n`
+      + 'address_message is not a Baileys 7.2.0 button, so a refusal was the likely outcome. Screenshot this — it is the result.');
+  }
+  labResponses.arm(ctx.chatId, 'address', { messageId: sent && sent.key && sent.key.id });
+  return plain(ctx, `🧪 Address button LONG SHOT sent, id ${sentId(sent)}. This chat is armed for 10 minutes.\n`
+    + '⚠️ address_message is not in Baileys 7.2.0 and is normally a business checkout form, so WhatsApp will most '
+    + 'likely show nothing, or a dead button. Do NOT type a real home address into it — a fake Nairobi one is enough.\n'
+    + '📸 Screenshot whatever arrives (form, dead button, or silence). If a form opens and you submit a fake address, ARIES should print what came back.');
+}
+
+async function cmdLive(ctx) {
+  const frames = [
+    '✧ᴀʟᴍᴇᴇʀ✧ LIVE\nARIES 0 — 0 LAB\n⏱ 0\'  kick-off…',
+    '✧ᴀʟᴍᴇᴇʀ✧ LIVE\nARIES 1 — 0 LAB\n⏱ 23\'  GOAL ⚽',
+    '✧ᴀʟᴍᴇᴇʀ✧ LIVE\nARIES 1 — 1 LAB\n⏱ 45\'  half time',
+    '✧ᴀʟᴍᴇᴇʀ✧ LIVE\nARIES 2 — 1 LAB\n⏱ 78\'  GOAL ⚽',
+    '✧ᴀʟᴍᴇᴇʀ✧ LIVE\nARIES 3 — 1 LAB\n⏱ 90\'  GOAL ⚽',
+    '✧ᴀʟᴍᴇᴇʀ✧ FULL TIME\nARIES 3 — 1 LAB\n🏁 One message, edited 5 times. No spam.',
+  ];
+  const sent = await ctx.sock.sendMessage(ctx.chatId, { text: frames[0] });
+  if (!sent || !sent.key) throw new Error('Baileys returned no message key to edit');
+  let done = 0;
+  for (const frame of frames.slice(1)) {
+    await sleep(3000);
+    // WhatsApp allows edits for about 20 minutes; this runs in 15 seconds.
+    await ctx.sock.sendMessage(ctx.chatId, { text: frame, edit: sent.key });
+    done += 1;
+  }
+  await plain(ctx, `🧪 Live edit test finished: 1 message, ${done} edits, 3 seconds apart, id ${sentId(sent)}.\n`
+    + '📸 Screenshot the scoreboard above — FULL TIME with an "Edited" mark is a pass. '
+    + 'If you watched it, say whether the score changed in place without new bubbles or notifications. '
+    + 'That is what decides live scores / countdowns / download progress in RIOT.');
+}
+
+
+/* ---------------------- 1.0.23 Phase 2 Status Empire ---------------------- */
+async function cmdCloseFriends(ctx){
+ const extra=phoneJid((ctx.args||[])[0]);
+ if(!extra) return plain(ctx,'❌ Usage: .closefriendstest 2547XXXXXXXX [custom] — one explicit test number only. This is never sent to all contacts and never labels a big audience as Close Friends. Nothing sent.');
+ const custom=String((ctx.args||[])[1]||'').toLowerCase()==='custom';
+ const aud=statusAudience(ctx,extra); if(!aud) return plain(ctx,NO_AUDIENCE);
+ const meta={audienceType:custom?2:1,listName:'✧ALMEER INNER CIRCLE✧',listEmoji:'✧'};
+ const sent=await ctx.sock.sendMessage('status@broadcast',
+  {text:'✧ALMEER✧\nINNER CIRCLE',contextInfo:{statusAudienceMetadata:meta}},
+  {statusJidList:aud.list,backgroundColor:'#7C3AED',font:6});
+ return plain(ctx,`🧪 ${custom?'CUSTOM_LIST':'CLOSE_FRIENDS'} EXPERIMENT sent, ${aud.note}, id ${sentId(sent)}.\n⚠️ Real proto field in Baileys 7.2.0 (ContextInfo.statusAudienceMetadata), but WhatsApp may validate against a list created on your phone, or ignore it on a linked device.\n📸 Screenshot on the TEST phone: purple ring + list name is the pass; normal ring = ignored. Try .closefriendstest <number> custom once if close friends is normal.`);
+}
+async function cmdStatusLink(ctx){
+ const args=ctx.args||[]; const extra=phoneJid(args[0]);
+ const url=(extra?args[1]:args[0])||'https://www.whatsapp.com';
+ if(!/^https:\/\//.test(url)) return plain(ctx,'❌ Give an https:// URL you own or trust. Nothing sent.');
+ const aud=statusAudience(ctx,extra); if(!aud) return plain(ctx,NO_AUDIENCE);
+ const {generateWAMessageFromContent}=require('@whiskeysockets/baileys');
+ const msg=generateWAMessageFromContent('status@broadcast',{
+  extendedTextMessage:{text:`✧ALMEER✧\n${url}`,matchedText:url,canonicalUrl:url,title:'✧ALMEER✧',description:'ARIES MD Phase 2 immersive link test'},
+  statusLinkPreviewMetadata:{style:3}}, {userJid:ctx.sock.user&&ctx.sock.user.id});
+ await ctx.sock.relayMessage('status@broadcast',msg.message,{messageId:msg.key.id,statusJidList:aud.list});
+ return plain(ctx,`🧪 Immersive status link EXPERIMENT sent (${url}), ${aud.note}, id ${msg.key.id}.\n⚠️ Style IMMERSIVE=3 is real proto; the phone may fall back to a normal link or plain text.\n📸 Screenshot on test phone: full-bleed card = pass.`);
+}
+function diaryText(){
+ const d=statusDiary.snapshot();
+ const uniq=(a)=>[...new Set(a.map(x=>maskJid(x.user)))];
+ return ['🧪 *Status diary — since this bot last started*',
+  `Booted: ${new Date(d.bootAt).toISOString()} · in memory only, restart clears it`,
+  `👁 Views delivered: ${d.views.length}${d.views.length?` · ${uniq(d.views).slice(0,20).join(', ')}`:''}`,
+  `✧ Reactions: ${d.reactions.length}${d.reactions.length?` · ${d.reactions.slice(-10).map(r=>`${maskJid(r.user)} ${r.text||''}`).join(', ')}`:''}`,
+  `💬 Status replies seen: ${d.replies.length}`,
+  '','Honest limit: people with read receipts OFF stay hidden. This never reveals hidden viewers, and events while the bot was offline are missing. Zero can simply mean nobody viewed since boot — post a status, view it from the second phone, then check again.'].join('\n');
+}
+async function cmdStatusViewers(ctx){ return plain(ctx,diaryText()); }
+async function cmdChannelStats(ctx){
+ const arg=String((ctx.args||[])[0]||'').trim(); const d=statusDiary.snapshot();
+ if(!arg) return plain(ctx,'🧪 Usage: .channelstats <channel JID ending @newsletter, or invite code>\nNo channel is configured in ARIES yet. Open your channel on the phone, copy its link/code, or send the @newsletter JID. Views/reactions seen since boot: '+JSON.stringify(d.channel));
+ let meta=null,subs=null,errs=[];
+ try{ meta=await ctx.sock.newsletterMetadata(arg.endsWith('@newsletter')?'jid':'invite',arg); }catch(e){errs.push('metadata: '+errorText(e));}
+ const jid=(meta&&(meta.id||meta.jid))||(arg.endsWith('@newsletter')?arg:null);
+ if(jid){ try{ subs=await ctx.sock.newsletterSubscribers(jid); }catch(e){errs.push('subscribers: '+errorText(e));}
+   try{ await ctx.sock.subscribeNewsletterUpdates(jid); }catch(e){errs.push('subscribe updates: '+errorText(e));} }
+ return plain(ctx,['🧪 *Channel stats*',`Channel: ${jid||'(unresolved)'}`,
+  meta?`Name: ${(meta.name&&(meta.name.text||meta.name))||'?'} · raw keys: ${Object.keys(meta).join(', ')}`:'Metadata: none returned',
+  subs?`Subscribers: ${subs.subscribers}`:'Subscribers: not returned',
+  `Views/reactions delivered since boot: ${JSON.stringify((jid&&d.channel[jid])||{})}`,
+  ...(errs.length?['Exact errors: '+errs.join(' · ')]:[]),
+  'Events only arrive while the bot is online and subscribed; empty does not mean zero views.'].join('\n'));
+}
+async function cmdChannelStatusCapture(ctx){
+ labCapture.setEnabled(true);
+ return plain(ctx,'🧪 Channel status: CAPTURE-FIRST, nothing fake posted.\nBaileys 7.2.0 can receive channel status but has no send API.\n✅ Capture ON. Post a channel status from your phone if WhatsApp offers it (or view a channel that has one), wait seconds, then .labcapture show and copy it to Archie. Nothing kept = WhatsApp is not delivering it to this linked device.');
+}
+async function cmdCollage(ctx){
+ const extra=phoneJid((ctx.args||[])[0]); const aud=statusAudience(ctx,extra); if(!aud) return plain(ctx,NO_AUDIENCE);
+ const sent=await ctx.sock.sendMessage('status@broadcast',{image:asset('almeer-collage.jpg'),caption:'✧ALMEER✧'},{statusJidList:aud.list});
+ return plain(ctx,`🧪 ALMEER collage status sent, ${aud.note}, id ${sentId(sent)}.\nHonest: bot-rendered grid image, not a native WhatsApp collage shape. 📸 Screenshot test phone.`);
+}
+
+
 const HANDLERS = {
   lab: cmdLab,
   groupstatus: cmdGroupStatus,
@@ -452,6 +780,20 @@ const HANDLERS = {
   copytest: cmdCopy,
   albumtest: cmdAlbum,
   labcapture: cmdCapture,
+  sheettest: cmdSheet,
+  sharehistory: cmdShareHistory,
+  accounthealth: cmdAccountHealth,
+  datepoll: cmdDatePoll,
+  loctest: cmdLoc,
+  addresstest: cmdAddress,
+  livetest: cmdLive,
+  closefriendstest: cmdCloseFriends,
+  statuslinktest: cmdStatusLink,
+  statusviewers: cmdStatusViewers,
+  statusdiary: cmdStatusViewers,
+  channelstats: cmdChannelStats,
+  channelstatuscapture: cmdChannelStatusCapture,
+  collage: cmdCollage,
 };
 
 module.exports = {
@@ -459,7 +801,7 @@ module.exports = {
   category: 'lab',
   commands: Object.keys(HANDLERS),
   aliases: {},
-  description: 'Owner only. ARIES MD LAB: live tests for group status, status mentions/polls, image polls, events, waveform art, covers, tags, cards, albums, and shape capture. Start with .lab',
+  description: 'Owner only. ARIES MD LAB: live tests for group status, status mentions/polls, image polls, events, waveform art, covers, tags, cards, albums, shape capture, and 1.0.22 Phase 1: list sheet, group history, account health, date poll, location/address buttons, live edits. Start with .lab',
   ownerOnly: true,
   execute: async (ctx) => {
     const cmd = String(ctx.command || 'lab').toLowerCase();
@@ -479,5 +821,5 @@ module.exports = {
     }
   },
   // For tests only; the loader ignores extra fields.
-  _internals: { WAVEFORM, TONE_SECONDS, phoneJid, statusAudience, errorText, asset, LAB_LIST },
+  _internals: { WAVEFORM, TONE_SECONDS, phoneJid, statusAudience, errorText, asset, LAB_LIST, SHEET_SECTIONS, nairobiAt, datePollOptions, healthVerdict, _setSleepForTests: (fn) => { sleep = fn; } },
 };

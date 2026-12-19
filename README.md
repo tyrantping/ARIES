@@ -435,6 +435,80 @@ sends the two-line text design below, and `almeer1` the one-line fallback.
 .autoreact on 🔥 | random | ❤️,🔥,😂
 ```
 
+## What's new in 1.0.22 — Phase 1 lab (7 owner-only live tests)
+
+Nothing removed: AI calls (1.0.21 audience modes), the 1.0.14 lab,
+self-restart, ALMEER logo and middle-name reaction are all as they were.
+Baileys exactly 7.2.0. Seven new lab tests, none claimed live until a phone
+proves them — full order, screenshots and outcomes in
+**PHASE1-TEST-GUIDE.md**:
+
+- `.sheettest` — typed `single_select` list sheet, alone as WhatsApp
+  requires; the chat is armed 10 minutes and a tap is read back with
+  Baileys' `getInteractiveResponse` (owner tapping their own phone counts).
+- `.accounthealth` — reach-out time lock + new-chat cap, asked separately,
+  raw answer plus plain verdict; sparse on personal accounts, green is not
+  a no-ban promise.
+- `.livetest` — one scoreboard message edited 5 times, 3 seconds apart.
+- `.datepoll [s]` — **experiment**: raw `pollCreationMessageV3` because the
+  typed helper strips `optionDatetime`; Nairobi evenings, human date in each
+  option name as fallback, milliseconds or seconds variant.
+- `.loctest` — typed `send_location` button; an armed chat reads the pin back.
+- `.addresstest` — **long shot**: `address_message` is not a 7.2.0 button, so
+  the generic name+params path is tried and the exact refusal printed.
+- `.sharehistory <number>` — `sendGroupHistory` to one explicit member.
+  Baileys has no store and `messageStore` keeps only descriptors, so a lean
+  in-memory ring recorder keeps full group messages since boot (120/group,
+  view-once/protocol/reactions never, nothing on disk); too little history
+  is said plainly instead of faked. Admin/membership are WhatsApp's call.
+
+## What's new in 1.0.21 — call audience: everyone, contacts, blocklist
+
+The call assistant can now answer **everybody**, but nothing switches by
+itself: the default is still the `.callallow` list.
+`.callassistant audience everyone|contacts|allowlist` — everyone is any
+1:1 voice/video caller (strangers and hidden LID numbers included, DM says
+"number hidden"); contacts is honestly only numbers the bot has really
+seen (WhatsApp contact/history events when sent, 1:1 chats/messages since
+1.0.21, plus the allowlist; group members never count, and it is NOT the
+phone address book — ARIES has no contacts store). `.callblock <number>` /
+`list` / `remove` (`.callunblock`) beats every mode, left ringing never
+rejected; group calls are never answered. Contacts/everyone callers first
+hear a recorded-and-transcribed notice; allowlist calls are unchanged. A
+persisted Nairobi-day Groq counter (one turn = one caller utterance, plus
+the summary) pauses the AI at 90 turns or after an HTTP 429 — later calls
+take voicemail, one owner DM per day, a talking call is never cut off.
+`.calldiag` shows audience, blocklist, known contacts, today's calls/turns
+and hidden callers. See CALL-TEST-GUIDE.md.
+
+## What's new in 1.0.20 — natural call ending, 3 minutes
+
+The caller never has to say bye. A complete message earns one confirm +
+"Is there anything else?" / "Kuna kingine?"; code then closes warmly on
+okay/sawa/hapana/asante/that's it or ~7s of silence, invites a bare
+"yes/ndio" to keep talking, and continues on new detail. The model's
+`[COMPLETE]` hint can only trigger that question — never a hang-up, and
+ignored outright on a real question, so the 1.0.18 cut-off bug cannot
+return; `[END]` stays ignored and mid-conversation silence keeps the
+1.0.19 "Are you still there?" flow. Default ceiling is now **3 minutes**
+(20 turns; `.callassistant minutes <1-15>`, an explicitly stored setting
+is respected): an efficient name → message → key detail → confirm prompt,
+code-enforced wrap-up ~30s before the limit (no new questions), and the
+limit itself closes between exchanges, never mid-sentence. DM and
+`.calldiag` name the exact ending. See CALL-TEST-GUIDE.md.
+
+## What's new in 1.0.19 — the model cannot end a call
+
+Live 19 Dec, the AI receptionist hung up after ~3 questions every time:
+gpt-oss-20b appended `[END]` to its own follow-up question and the code
+obeyed it, skipping the goodbye. Now code alone ends calls — the token
+is stripped and ignored, the prompt no longer teaches it, one question
+at a time is enforced in code, and a call ends only on caller goodbye
+(bare thanks mid-conversation does not count), hang-up, silence after a
+spoken "Are you still there?" (~14s + ~14s, thinking time never counted),
+or 20 turns / about 5 minutes (`.callassistant minutes <1-15>`, ended at
+a natural break). DM and `.calldiag` show the end reason and turn count.
+
 ## What's new in 1.0.18 — Groq model discovery
 
 - No hardcoded Groq model. `llama-3.3-70b-versatile` left free/developer

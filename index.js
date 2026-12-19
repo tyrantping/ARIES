@@ -54,6 +54,8 @@ const { messageStore } = require('./lib/messageStore');
 const permissions = require('./lib/permissions');
 const viewonceTrigger = require('./lib/viewonceTrigger');
 const labCapture = require('./lib/labCapture'); // 1.0.14 LAB: off by default, in-memory only
+const labResponses = require('./lib/labResponses'); // 1.0.22: armed tap-back proof + in-memory group recorder
+const statusDiary = require('./lib/statusDiary'); // 1.0.23: in-memory status/channel diary
 const callAssistant = require('./lib/callAssistant'); // 1.0.15 CALLS: optional voip, off by default, fail soft
 const { extractViewOnce, tryDownloadViewOnce, upsertViewOnce } = viewonceTrigger;
 const viewOnceCache = viewonceTrigger.cache; // recent view-once messages, by id
@@ -720,7 +722,15 @@ async function connectWhatsApp(dashboardServer, urlReady) {
           // 1.0.14 LAB capture: first, fast, no I/O, never throws, and a
           // no-op unless the owner armed it with .labcapture on.
           labCapture.observe(msg, type);
+          statusDiary.observeMessage(msg);
         } catch { /* a diagnostic must never break message handling */ }
+        try {
+          // 1.0.22 Phase 1: records group messages in memory (capped,
+          // for .sharehistory) and, only in a chat the owner armed with
+          // .sheettest/.loctest/.addresstest, prints what they tapped.
+          // Never throws; own try/catch anyway.
+          await labResponses.observe(thisSock, msg, { config, db, logger, type });
+        } catch { /* a lab observer must never break message handling */ }
         try {
           // Status automation runs for every message, not only commands.
           await statusHandler.handleStatusMessage(thisSock, msg, { config, db, logger });
@@ -764,8 +774,12 @@ async function connectWhatsApp(dashboardServer, urlReady) {
     });
 
     thisSock.ev.on('messages.reaction', async (reactions) => {
+      try { statusDiary.observeReactions(reactions); } catch {}
       await viewOnceHook(thisSock, 'messages.reaction', reactions);
     });
+    thisSock.ev.on('message-receipt.update', (u) => { try { statusDiary.observeReceipts(u); } catch {} });
+    thisSock.ev.on('newsletter.view', (e) => statusDiary.observeNewsletter('view', e));
+    thisSock.ev.on('newsletter.reaction', (e) => statusDiary.observeNewsletter('reaction', e));
 
     if (registered) {
       logger.info('connection', 'Existing session found — reconnecting (no pairing needed).');
