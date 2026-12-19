@@ -435,6 +435,22 @@ sends the two-line text design below, and `almeer1` the one-line fallback.
 .autoreact on 🔥 | random | ❤️,🔥,😂
 ```
 
+## What's new in 1.0.17 — CALLS, properly
+
+- **`.addkey` validates the key with Groq before saving it.** A Grok/xAI
+  key (`xai-…`) or any refused key is rejected with the plain reason and
+  never saved as good; Groq keys start `gsk_`. `.calldiag` shows validated
+  yes/no. A known-bad old key gives clean voicemail, not a broken AI.
+- **Video calls answered with the ALMEER logo, no camera** — a pre-encoded
+  H.264 Constrained Baseline logo track through baileys-voip's VideoPlayer
+  (no ffmpeg needed on the host), including mid-call video upgrade.
+  Unproven live until the owner's screenshot; audio-only fallback is
+  chosen before accepting if the logo cannot be sent.
+- **Owner-first answer delay, default 3s** (`.callassistant delay <0-30>`).
+  If the owner answers or declines in the window, endedElsewhere/missed
+  plus the ringing map cancel the bot. Outgoing calls are never touched:
+  the bot only hears incoming offers and never places or rejects a call.
+
 ## What's new in 1.0.16 — SELF-RESTART
 
 - **`.update` no longer leaves the bot stopped.** The old code installed

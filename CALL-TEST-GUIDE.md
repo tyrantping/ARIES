@@ -1,4 +1,37 @@
-# ARIES MD 1.0.15 — CALLS test guide
+# ARIES MD 1.0.17 — CALLS test guide
+
+## New in 1.0.17 — read this first
+
+1. **The key is validated before it is saved.** Grok (xAI, keys start
+   `xai-`) is NOT Groq (keys start `gsk_`, console.groq.com). `.addkey`
+   now asks Groq itself first: a wrong-service or refused key is rejected
+   with the reason and never saved as good. `.calldiag` shows
+   `validated: ✅ yes` or `❌ NO`. If you saved a wrong key before 1.0.17,
+   just `.addkey <the real gsk_ key>` again — calls stay on clean voicemail
+   until then.
+2. **Video calls are answered with the ALMEER logo, no camera.** A
+   pre-encoded 360x640 logo track is sent as the camera side; the caller
+   should see the logo while the assistant talks. If the caller switches a
+   voice call to video mid-call, same logo. This is real baileys-voip video
+   (H.264), but it has not been seen on a live WhatsApp call yet — your
+   screenshot is the proof. If the logo does not show, screenshot the call
+   screen and `.calldiag`.
+3. **Your phone rings first.** Default delay **3 seconds**:
+   `.callassistant delay 2` (0 = instant, up to 30). If you answer or
+   decline on your phone in that window, the bot stands down — it checks
+   the whole time and can never steal a call you took.
+4. **Calls you make are never touched.** The bot only listens for incoming
+   offers; it never places, rejects or joins a call. Calling someone
+   yourself goes through exactly like normal.
+
+Test order for 1.0.17: deploy → `.calldiag` (check validated + delay +
+logo) → `.addkey <gsk_ key>` if needed → voice call from the second phone
+(AI should really talk now) → **video call** from the second phone
+(screenshot the logo) → set `.callassistant delay 10`, call again and
+answer on your own phone inside 10s (bot must NOT take it) → set delay
+back to 2 or 3.
+
+---
 
 The bot answers WhatsApp **voice calls** from numbers you allow, and only those.
 No key = voicemail. With a free Groq key = an AI receptionist that talks to the
@@ -50,7 +83,7 @@ on purpose: it could never match the number WhatsApp shows for a caller.
 It prints the mode and exactly who will be answered.
 
 ### 6. Call the bot from the second phone
-Normal voice call, not video. Talk like a real caller: say your name and a message,
+Voice first, then a video call to see the ALMEER logo. Talk like a real caller: say your name and a message,
 pause, let it answer. Try one Swahili sentence too — it should answer in Swahili.
 
 ## Pass / fail
@@ -71,12 +104,12 @@ ring on your phone completely normally — never answered, never rejected.
 - `.calldiag` — can this host do calls, key, allowlist, last call, event list
 - `.addkey <key>` / `.addkey status` / `.addkey remove` — private chat only
 - `.callallow 2547XXXXXXXX` / `.callallow list` / `.callallow remove 2547XXXXXXXX`
-- `.callassistant on` / `off` / `status`
+- `.callassistant on` / `off` / `status` / `delay <0-30>`
 
 ## Honest limits (v1)
 
-- Voice calls only, one at a time. Group calls, video calls, and a second call
-  while one is running are left ringing on your phone.
+- 1:1 voice and video calls (logo, no camera), one at a time. Group calls and a
+  second call while one is running are left ringing on your phone.
 - Only allowlisted numbers, ever. If WhatsApp hides the caller behind a LID and
   the number cannot be resolved, the call is left ringing rather than guessed.
 - AI calls: up to about 8 turns / 5 minutes. Voicemail: up to 60 seconds.

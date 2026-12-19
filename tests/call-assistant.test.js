@@ -72,7 +72,7 @@ function loudChunk() {
 /** A fake baileys-voip: real event shapes, instant playback, scripted audio. */
 function makeFakeVoip(opts) {
   opts = opts || {};
-  const state = { plays: [], managers: [], call: null };
+  const state = { plays: [], managers: [], call: null, videoPlays: [], acceptOptions: null };
   class FakePlayer extends EventEmitter {
     play(resource) {
       const chunks = [];
@@ -91,6 +91,15 @@ function makeFakeVoip(opts) {
     StreamType: { Raw: 'raw' },
     createAudioPlayer: () => new FakePlayer(),
     createAudioResource: (stream, o) => ({ stream, opts: o }),
+    VideoStreamType: { H264: 'h264', Raw: 'raw', Arbitrary: 'arbitrary' },
+    createVideoPlayer: () => {
+      const vp = new EventEmitter();
+      vp.isVideoPlayer = true; vp.stopped = false;
+      vp.play = (resource) => { state.videoPlays.push(resource); };
+      vp.stop = () => { vp.stopped = true; return true; };
+      return vp;
+    },
+    createVideoResource: (stream, o) => ({ stream, opts: o }),
     entersState: async (call) => {
       if (opts.neverActive) throw new Error('timed out waiting for active');
       return call;
@@ -107,7 +116,11 @@ function makeFakeVoip(opts) {
     const call = new EventEmitter();
     call.stream = new Readable({ read() {} });
     call.receiver = { subscribe: () => call.stream, speaking: new EventEmitter() };
-    call.subscribe = (p) => { call.player = p; return { player: p, unsubscribe() {} }; };
+    call.subscribe = (p) => {
+      if (p.isVideoPlayer) call.videoPlayer = p; else call.player = p;
+      return { player: p, unsubscribe() {} };
+    };
+    call.acceptVideo = async () => { call.videoAccepted = true; };
     call.hungUp = false;
     call.hangup = async () => { call.hungUp = true; call.emit('ended'); };
     call.burst = (delayMs, lengthMs) => {
@@ -129,7 +142,7 @@ function makeFakeVoip(opts) {
       caller: o.caller || `${CALLER}@s.whatsapp.net`, callerPn: o.callerPn,
       name: o.name || 'Tester', isVideo: !!o.isVideo, isGroup: !!o.isGroup,
       rejected: false, accepted: false,
-      async accept() { this.accepted = true; return makeCall(); },
+      async accept(o2) { this.accepted = true; state.acceptOptions = o2 || {}; return makeCall(); },
       async reject() { this.rejected = true; },
     };
   }
@@ -139,7 +152,7 @@ function makeFakeVoip(opts) {
 const FAST = {
   activeMs: 2000, voicemailMaxMs: 6000, voicemailSilenceMs: 220, voicemailWaitMs: 2500,
   utteranceMaxMs: 6000, utteranceSilenceMs: 220, utteranceWaitMs: 2500,
-  pollMs: 10, playbackSlackMs: 3000, maxCallMs: 30000,
+  pollMs: 10, playbackSlackMs: 3000, maxCallMs: 30000, answerDelayMs: 0,
 };
 
 function callDeps(fake, db, extra) {
@@ -162,6 +175,9 @@ function callDeps(fake, db, extra) {
 function resetHooks() {
   I.hooks.voip = undefined; I.hooks.transcribe = null; I.hooks.chat = null;
   I.hooks.tts = null; I.hooks.fetch = null;
+  I.hooks.validateKey = async (k) => (String(k).startsWith('gsk_')
+    ? { ok: true, status: 'validated', checkedAt: new Date().toISOString(), message: 'Groq accepted this key.' }
+    : { ok: false, status: 'wrong-service', checkedAt: new Date().toISOString(), message: 'Groq keys start with gsk_.' });
   delete process.env.GROQ_API_KEY;
   calls.removeSavedKey();
   I.resetDiag();
@@ -333,7 +349,7 @@ test('caller resolution: PN, callerPn, LID mapping, never LID digits', async () 
   assert.equal(await I.resolveCallerDigits({ caller: '999888777@lid' }, sock), CALLER);
 });
 
-test('off / not allowlisted / group / video / unresolved: left ringing, NEVER rejected', async () => {
+test('off / not allowlisted / group / unresolved: left ringing, NEVER rejected', async () => {
   resetHooks();
   const fake = makeFakeVoip();
   const db = makeDb();
@@ -351,8 +367,6 @@ test('off / not allowlisted / group / video / unresolved: left ringing, NEVER re
   calls.addAllowed(db, CALLER);
   offer = fake.makeOffer({ isGroup: true });
   assert.equal(await I.handleIncoming(offer, deps), 'group-call');
-  offer = fake.makeOffer({ isVideo: true });
-  assert.equal(await I.handleIncoming(offer, deps), 'video-call');
   offer = fake.makeOffer({ caller: '999888777@lid', from: '999888777:2@lid' });
   assert.equal(await I.handleIncoming(offer, deps), 'caller-number-unresolved');
   assert.equal(offer.accepted, false); assert.equal(offer.rejected, false);
@@ -498,7 +512,7 @@ test('debug events are types only — payload secrets can never land in diag', (
 test('optional deps are pinned, Baileys stays exactly 7.2.0, zero git', () => {
   const pkg = require('../package.json');
   const lock = require('../package-lock.json');
-  assert.equal(pkg.version, '1.0.16'); // CALLS preserved through 1.0.16 SELF-RESTART
+  assert.equal(pkg.version, '1.0.17'); // CALLS: validated key, logo video, answer delay
   assert.equal(pkg.dependencies['@whiskeysockets/baileys'], '7.2.0');
   assert.deepEqual(pkg.optionalDependencies, {
     baileys: 'npm:@whiskeysockets/baileys@7.2.0',
@@ -527,5 +541,129 @@ test('a second call while one is running is left ringing', async () => {
   assert.equal(await I.handleIncoming(second, deps), 'already-on-a-call');
   assert.equal(second.rejected, false);
   assert.equal(await first, 'answered');
+  resetHooks();
+});
+
+/* ------------------------------------------------- 1.0.17: key, video, delay */
+
+test('.addkey validates first: Grok/xAI and refused keys are never saved', async () => {
+  resetHooks();
+  I.hooks.validateKey = null; // the real validator, fake network below
+  let fetched = 0;
+  I.hooks.fetch = async () => { fetched += 1; return { status: 401, ok: false, text: async () => '{"error":{"message":"Invalid API Key"}}' }; };
+
+  let h = await run('addkey', { args: ['xai-TESTGROKKEYTESTGROKKEY123456'] });
+  let text = h.sent.map((x) => x.content.text || '').join('\n');
+  assert.match(text, /not a working Groq key/);
+  assert.match(text, /xAI \/ Grok key, not Groq/);
+  assert.match(text, /gsk_/);
+  assert.equal(fetched, 0, 'another service key is never sent to Groq');
+  assert.equal(calls.getKeyInfo(), null);
+
+  h = await run('addkey', { args: [FAKE_KEY] });
+  text = h.sent.map((x) => x.content.text || '').join('\n');
+  assert.match(text, /Groq refused this key \(HTTP 401/);
+  assert.equal(calls.getKeyInfo(), null, 'a 401 key is not saved as good');
+  assert.ok(!text.includes('TESTKEY'));
+
+  I.resetDiag();
+  I.hooks.fetch = async (url, opts) => {
+    assert.match(url, /api\.groq\.com\/openai\/v1\/models/);
+    assert.equal(opts.headers.Authorization, `Bearer ${FAKE_KEY}`);
+    return { status: 200, ok: true, text: async () => JSON.stringify({ data: [{ id: 'whisper-large-v3-turbo' }, { id: 'llama-3.3-70b-versatile' }] }) };
+  };
+  h = await run('addkey', { args: [FAKE_KEY] });
+  assert.match(h.sent.map((x) => x.content.text || '').join('\n'), /validated, Groq accepted/);
+  assert.equal(calls.getKeyInfo().validated, true);
+  resetHooks();
+});
+
+test('a known-bad saved key gives clean voicemail, owner told how to fix it', async () => {
+  resetHooks();
+  calls.saveKey('xai-OLDWRONGKEYOLDWRONGKEY123456');
+  const fake = makeFakeVoip({ onPlay: (n, call) => { if (n === 2) call.burst(30, 350); } });
+  const db = makeDb();
+  calls.setEnabled(db, true); calls.addAllowed(db, CALLER);
+  const { deps, sent } = callDeps(fake, db);
+  assert.equal(await I.handleIncoming(fake.makeOffer(), deps), 'answered');
+  assert.match(sent[0].content.text, /not a working Groq key/);
+  assert.match(sent[0].content.text, /\.addkey/);
+  assert.equal(sent[1].content.mimetype, 'audio/wav');
+  resetHooks();
+});
+
+test('video call: accepted with video, ALMEER logo track subscribed, no camera', async () => {
+  resetHooks();
+  const fake = makeFakeVoip({ onPlay: (n, call) => { if (n === 2) call.burst(30, 350); } });
+  const db = makeDb();
+  calls.setEnabled(db, true); calls.addAllowed(db, CALLER);
+  const { deps, sent } = callDeps(fake, db);
+  assert.equal(await I.handleIncoming(fake.makeOffer({ isVideo: true }), deps), 'answered');
+  assert.deepEqual(fake.state.acceptOptions, { video: true, fps: 10 });
+  assert.equal(fake.state.videoPlays.length, 1);
+  assert.deepEqual(fake.state.videoPlays[0].opts, { width: 360, height: 640, fps: 10, inputType: 'h264' });
+  fake.state.videoPlays[0].stream.destroy();
+  assert.match(sent[0].content.text, /video call — ALMEER logo shown, no camera/);
+  assert.equal(I.diag.lastCall.video, 'logo');
+  resetHooks();
+});
+
+test('logo asset is a real looped H.264 stream', async () => {
+  const file = path.join(__dirname, '..', 'assets', 'calls', 'almeer-logo.h264');
+  const data = fs.readFileSync(file);
+  assert.ok(data.length > 50000);
+  assert.ok(data.includes(Buffer.from([0, 0, 0, 1])), 'Annex-B start codes');
+  const stream = I.logoVideoStream();
+  let bytes = 0;
+  await new Promise((resolve) => {
+    stream.on('data', (c) => { bytes += c.length; if (bytes > data.length * 2) { stream.destroy(); resolve(); } });
+  });
+  assert.ok(bytes > data.length * 2, 'stream loops past the end of the file');
+});
+
+test('answer delay: owner answering first wins, bot never steals the call', async () => {
+  resetHooks();
+  const fake = makeFakeVoip();
+  const db = makeDb();
+  calls.setEnabled(db, true); calls.addAllowed(db, CALLER);
+  assert.equal(calls.getAnswerDelay(db), 3, 'default 3 seconds');
+  const { deps } = callDeps(fake, db);
+  deps.timings = { ...FAST, answerDelayMs: 400 };
+  deps.manager = { ringing: new Map([['CALL1', {}]]) };
+
+  const offer = fake.makeOffer();
+  const pending = I.handleIncoming(offer, deps);
+  setTimeout(() => I.noteStoppedRinging('CALL1', 'answered-elsewhere'), 80);
+  assert.equal(await pending, 'answered-elsewhere');
+  assert.equal(offer.accepted, false);
+  assert.equal(offer.rejected, false);
+
+  // Caller gives up / ringing map empties during the window: also hands off.
+  const offer2 = fake.makeOffer();
+  const pending2 = I.handleIncoming(offer2, deps);
+  setTimeout(() => deps.manager.ringing.delete('CALL1'), 80);
+  assert.equal(await pending2, 'stopped-ringing');
+  assert.equal(offer2.accepted, false);
+  resetHooks();
+});
+
+test('.callassistant delay sets 0-30s and refuses junk; diag shows it all', async () => {
+  resetHooks();
+  const db = makeDb();
+  let h = await run('callassistant', { db, args: ['delay', '2'] });
+  assert.match(lastReply(h), /2 seconds/);
+  assert.equal(calls.getAnswerDelay(db), 2);
+  h = await run('callassistant', { db, args: ['delay', '99'] });
+  assert.match(lastReply(h), /between 0 and 30/);
+  assert.equal(calls.getAnswerDelay(db), 2);
+  h = await run('callassistant', { db, args: ['delay', '0'] });
+  assert.match(lastReply(h), /instantly/);
+  calls.saveKey(FAKE_KEY, { ok: true, checkedAt: new Date().toISOString() });
+  h = await run('calldiag', { db });
+  const text = lastReply(h);
+  assert.match(text, /validated: ✅ yes/);
+  assert.match(text, /Answer delay: 0s/);
+  assert.match(text, /ALMEER logo/);
+  assert.match(text, /Outgoing calls: never touched/);
   resetHooks();
 });

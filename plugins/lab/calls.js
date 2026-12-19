@@ -1,11 +1,11 @@
 'use strict';
 /**
- * ARIES MD 1.0.15 — CALLS (owner only, category "lab").
+ * ARIES MD 1.0.17 — CALLS (owner only, category "lab").
  *
  * The owner controls for lib/callAssistant.js:
  *   .addkey <key>            save a Groq API key (DM only, see below)
  *   .addkey status|remove
- *   .callassistant on|off|status
+ *   .callassistant on|off|status|delay <0-30>
  *   .callallow <number> | list | remove <number>
  *   .calldiag
  *
@@ -53,9 +53,15 @@ async function addkey(ctx) {
 
   if (sub === 'status') {
     const info = calls.getKeyInfo();
-    await say(info
-      ? `🔑 Groq key: ${calls.maskKey(info.key)} (${info.source === 'env' ? 'from the GROQ_API_KEY environment variable — that one wins over any saved key' : 'saved with .addkey'})\nCalls will run the AI receptionist.`
-      : '🔑 No Groq key set. Calls will run plain voicemail.\nAdd one here in this private chat: .addkey <your key>');
+    if (!info) {
+      await say('🔑 No Groq key set. Calls will run plain voicemail.\nAdd one here in this private chat: .addkey <your key>');
+      return;
+    }
+    const v = await calls.validateGroqKey(info.key);
+    await say(`🔑 Groq key: ${calls.maskKey(info.key)} (${info.source === 'env' ? 'from the GROQ_API_KEY environment variable — that one wins over any saved key' : 'saved with .addkey'})\n`
+      + (v.ok
+        ? '✅ Validated: Groq accepted it. Calls will run the AI receptionist.'
+        : `❌ NOT a working Groq key. ${v.message}\nCalls stay on voicemail until you add a real gsk_ key from console.groq.com.`));
     return;
   }
 
@@ -91,8 +97,23 @@ async function addkey(ctx) {
     return;
   }
 
+  // Ask Groq first. A wrong-service or refused key is never saved as good
+  // (that is exactly how a Grok key silently broke the AI in 1.0.16).
+  const validation = await calls.validateGroqKey(first);
+  if (!validation.ok) {
+    await say([
+      validation.status === 'unreachable'
+        ? '⚠️ I could not check that key, so nothing was saved.'
+        : '❌ That is not a working Groq key, so nothing was saved.',
+      validation.message,
+      'The right place: console.groq.com → API Keys → Create API Key. Groq keys start with gsk_. Grok (xAI, xai-…) is a different company and will never work here.',
+      deleted ? 'Your message was deleted for everyone.' : '⚠️ Please delete that message yourself.',
+    ].join('\n'));
+    return;
+  }
+
   try {
-    calls.saveKey(first);
+    calls.saveKey(first, validation);
   } catch (err) {
     await say(`⚠️ The key could not be saved on this host: ${err.message}\n`
       + 'You can set GROQ_API_KEY in the host environment instead — that works exactly the same.');
@@ -100,7 +121,7 @@ async function addkey(ctx) {
   }
   const info = calls.getKeyInfo();
   await say([
-    `🔑 Key saved ${calls.maskKey(first)}`,
+    `🔑 Key saved ${calls.maskKey(first)} — ✅ validated, Groq accepted it`,
     deleted ? 'The message with the key was deleted for everyone.' : '⚠️ I could not delete the message with the key — please delete it yourself now.',
     info && info.source === 'env'
       ? `Note: GROQ_API_KEY is also set on the host (${calls.maskKey(info.key)}) and that one wins.`
@@ -111,6 +132,23 @@ async function addkey(ctx) {
 
 async function callassistant(ctx) {
   const sub = String((ctx.args || [])[0] || 'status').toLowerCase();
+  if (sub === 'delay') {
+    const raw = (ctx.args || [])[1];
+    if (raw === undefined) {
+      await plain(ctx, `📞 Answer delay: *${calls.getAnswerDelay(ctx.db)} seconds*.\n`
+        + 'Your phone rings first for that long. If you answer or decline, the bot stands down and never takes the call.\n'
+        + 'Change it: .callassistant delay 2  (0 = instant, up to 30)');
+      return;
+    }
+    const saved = calls.setAnswerDelay(ctx.db, raw);
+    await plain(ctx, saved === null
+      ? '⚠️ Give seconds between 0 and 30. Example: .callassistant delay 3'
+      : `✅ Answer delay set to *${saved} seconds*.\n`
+        + (saved === 0
+          ? 'The bot answers allowlisted calls instantly — you will barely see it ring.'
+          : `Your phone rings ${saved}s first. Answer it yourself in that window and the bot never touches it; leave it and the assistant picks up.`));
+    return;
+  }
   if (sub === 'on' || sub === 'off') {
     calls.setEnabled(ctx.db, sub === 'on');
     if (sub === 'off') {
@@ -125,7 +163,8 @@ async function callassistant(ctx) {
       list.length
         ? `Answering only: ${list.map((d) => `+${d}`).join(', ')}`
         : '⚠️ The allowlist is empty, so NOBODY will be answered yet. Add a number: .callallow 2547XXXXXXXX',
-      'Everyone else, group calls and video calls are left ringing on your phone — never rejected.',
+      `Answer delay: ${calls.getAnswerDelay(ctx.db)}s — your phone rings first; answer it yourself and the bot stands down.`,
+      'Video calls are answered with the ALMEER logo, no camera. Everyone else and group calls are left ringing — never rejected. Calls YOU make are never touched.',
       'Check the host can really do calls with .calldiag before the first test.',
     ].join('\n'));
     return;
@@ -136,6 +175,7 @@ async function callassistant(ctx) {
     `📞 Call assistant: ${calls.isEnabled(ctx.db) ? '🟢 ON' : '⚪ OFF'}`,
     `Mode: ${info ? `AI receptionist (key ${calls.maskKey(info.key)})` : 'voicemail (no Groq key)'}`,
     `Allowlist: ${list.length ? list.map((d) => `+${d}`).join(', ') : 'empty'}`,
+    `Answer delay: ${calls.getAnswerDelay(ctx.db)}s (.callassistant delay <0-30>) · video: ALMEER logo, no camera`, 
     '',
     '.callassistant on|off · .callallow <number> · .callallow list · .callallow remove <number>',
     '.addkey <key> (private chat only) · .calldiag',
@@ -180,7 +220,7 @@ async function callallow(ctx) {
     ? `+${digits} is already on the allowlist.`
     : `✅ +${digits} added (${list.length} number(s)).\n`
       + (calls.isEnabled(ctx.db)
-        ? 'The assistant is ON, so their voice calls will be answered.'
+        ? 'The assistant is ON, so their voice and video calls will be answered after the delay.'
         : 'The assistant is still OFF — turn it on with .callassistant on'));
 }
 
@@ -189,7 +229,7 @@ module.exports = {
   category: 'lab',
   commands: ['addkey', 'callassistant', 'callallow', 'calldiag'],
   aliases: {},
-  description: 'Owner only. WhatsApp voice-call assistant: voicemail, or an AI receptionist with a Groq key. Usage: .calldiag · .addkey <key> · .callallow <number> · .callassistant on|off',
+  description: 'Owner only. WhatsApp voice and video call assistant (ALMEER logo, no camera): voicemail, or an AI receptionist with a validated Groq key. Usage: .calldiag · .addkey <key> · .callallow <number> · .callassistant on|off|delay <seconds>',
   ownerOnly: true,
   execute: async (ctx) => {
     if (ctx.command === 'addkey') return addkey(ctx);
