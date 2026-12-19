@@ -435,6 +435,20 @@ sends the two-line text design below, and `almeer1` the one-line fallback.
 .autoreact on 🔥 | random | ❤️,🔥,😂
 ```
 
+## What's new in 1.0.18 — Groq model discovery
+
+- No hardcoded Groq model. `llama-3.3-70b-versatile` left free/developer
+  Groq in Aug 2026, so ARIES lists the key's own models at `.addkey`, call
+  start and `.calldiag`, ranks production chat/Whisper first (guards,
+  voices and embeddings excluded), caches the choice, and on a mid-call
+  404 re-lists and retries once with the next model. Reasoning models
+  (gpt-oss/Qwen) get `reasoning_effort: low` and a token budget that can
+  still produce an answer.
+- Video-call logo is the owner's exact ALMEER shield image, re-encoded 360x640 H.264; placeholder was seen live first.
+- Video-call audio: receiver subscribed before the logo track; total /
+  collected / loud frames reported honestly, so a silent caller is never
+  blamed on UDP.
+
 ## What's new in 1.0.17 — CALLS, properly
 
 - **`.addkey` validates the key with Groq before saving it.** A Grok/xAI

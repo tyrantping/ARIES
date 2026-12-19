@@ -1,6 +1,6 @@
 'use strict';
 /**
- * ARIES MD 1.0.17 — CALLS (owner only, category "lab").
+ * ARIES MD 1.0.18 — CALLS (owner only, category "lab").
  *
  * The owner controls for lib/callAssistant.js:
  *   .addkey <key>            save a Groq API key (DM only, see below)
@@ -60,7 +60,7 @@ async function addkey(ctx) {
     const v = await calls.validateGroqKey(info.key);
     await say(`🔑 Groq key: ${calls.maskKey(info.key)} (${info.source === 'env' ? 'from the GROQ_API_KEY environment variable — that one wins over any saved key' : 'saved with .addkey'})\n`
       + (v.ok
-        ? '✅ Validated: Groq accepted it. Calls will run the AI receptionist.'
+        ? `✅ Validated: Groq accepted it. Calls will run the AI receptionist.${v.models ? `\n🧠 Models this key can use: chat ${v.models.chat || 'NONE'} · ears ${v.models.stt || 'NONE'}` : ''}`
         : `❌ NOT a working Groq key. ${v.message}\nCalls stay on voicemail until you add a real gsk_ key from console.groq.com.`));
     return;
   }
@@ -126,6 +126,9 @@ async function addkey(ctx) {
     info && info.source === 'env'
       ? `Note: GROQ_API_KEY is also set on the host (${calls.maskKey(info.key)}) and that one wins.`
       : 'Calls will now run the AI receptionist.',
+    validation.models
+      ? `🧠 Models chosen from this key's own list: chat ${validation.models.chat || 'NONE LISTED'} · ears ${validation.models.stt || 'NONE LISTED'}${validation.models.chatFallbacks && validation.models.chatFallbacks.length ? ` (backup: ${validation.models.chatFallbacks[0]})` : ''}`
+      : '🧠 Models will be discovered from this key at the next call.',
     'Next: .callallow <number>, then .callassistant on',
   ].join('\n'));
 }

@@ -512,7 +512,7 @@ test('debug events are types only — payload secrets can never land in diag', (
 test('optional deps are pinned, Baileys stays exactly 7.2.0, zero git', () => {
   const pkg = require('../package.json');
   const lock = require('../package-lock.json');
-  assert.equal(pkg.version, '1.0.17'); // CALLS: validated key, logo video, answer delay
+  assert.equal(pkg.version, '1.0.18'); // CALLS: Groq model discovery, honest audio counters
   assert.equal(pkg.dependencies['@whiskeysockets/baileys'], '7.2.0');
   assert.deepEqual(pkg.optionalDependencies, {
     baileys: 'npm:@whiskeysockets/baileys@7.2.0',
@@ -570,7 +570,7 @@ test('.addkey validates first: Grok/xAI and refused keys are never saved', async
   I.hooks.fetch = async (url, opts) => {
     assert.match(url, /api\.groq\.com\/openai\/v1\/models/);
     assert.equal(opts.headers.Authorization, `Bearer ${FAKE_KEY}`);
-    return { status: 200, ok: true, text: async () => JSON.stringify({ data: [{ id: 'whisper-large-v3-turbo' }, { id: 'llama-3.3-70b-versatile' }] }) };
+    return { status: 200, ok: true, text: async () => JSON.stringify({ data: [{ id: 'whisper-large-v3-turbo' }, { id: 'openai/gpt-oss-20b' }] }) };
   };
   h = await run('addkey', { args: [FAKE_KEY] });
   assert.match(h.sent.map((x) => x.content.text || '').join('\n'), /validated, Groq accepted/);
@@ -665,5 +665,123 @@ test('.callassistant delay sets 0-30s and refuses junk; diag shows it all', asyn
   assert.match(text, /Answer delay: 0s/);
   assert.match(text, /ALMEER logo/);
   assert.match(text, /Outgoing calls: never touched/);
+  resetHooks();
+});
+
+/* ------------------------------------------- 1.0.18: model discovery */
+
+// Groq as a free key sees it in Dec 2026: Llama 3.3/3.1 GONE (enterprise),
+// production gpt-oss + Whisper, preview Qwen, plus guards/voices to exclude.
+const GROQ_DEC_2026 = [
+  'whisper-large-v3', 'openai/gpt-oss-safeguard-20b',
+  'meta-llama/llama-prompt-guard-2-86m', 'canopylabs/orpheus-v1-english',
+  'qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'allam-2-7b',
+  'whisper-large-v3-turbo', 'openai/gpt-oss-20b',
+];
+const modelsResponse = (ids) => ({
+  status: 200, ok: true,
+  text: async () => JSON.stringify({ data: ids.map((id) => ({ id })) }),
+});
+
+test('discovery: llama absent, gpt-oss-20b chosen, guards/voices excluded', () => {
+  const m = I.chooseModels(GROQ_DEC_2026);
+  assert.equal(m.chat, 'openai/gpt-oss-20b');
+  assert.equal(m.stt, 'whisper-large-v3-turbo');
+  assert.deepEqual(m.chatFallbacks.slice(0, 2), ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
+  assert.ok(!JSON.stringify(m).match(/guard|orpheus|safeguard/));
+  // Even if a list carries the enterprise Llamas, they never go first.
+  const withLlama = I.chooseModels([...GROQ_DEC_2026, 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant']);
+  assert.equal(withLlama.chat, 'openai/gpt-oss-20b');
+  // A future unknown instruct model still ranks instead of crashing.
+  assert.equal(I.chooseModels(['whisper-large-v3', 'newlab/new-9b-instruct']).chat, 'newlab/new-9b-instruct');
+  assert.equal(I.chooseModels(['whisper-large-v3']).chat, null);
+});
+
+test('reasoning models get low effort and a budget that can still answer', () => {
+  const b = I.chatRequestBody('openai/gpt-oss-20b', [{ role: 'user', content: 'hi' }], {});
+  assert.equal(b.reasoning_effort, 'low');
+  assert.ok(b.max_completion_tokens >= 800, '180 tokens would be eaten by reasoning');
+  assert.equal(b.max_tokens, undefined);
+  const plain = I.chatRequestBody('allam-2-7b', [], { maxTokens: 160 });
+  assert.equal(plain.max_completion_tokens, 160);
+  assert.equal(plain.reasoning_effort, undefined);
+});
+
+test('.addkey discovers and shows the models this key can use', async () => {
+  resetHooks();
+  I.hooks.validateKey = null;
+  I.hooks.fetch = async (url) => {
+    assert.match(url, /\/models$/);
+    return modelsResponse(GROQ_DEC_2026);
+  };
+  const h = await run('addkey', { args: [FAKE_KEY] });
+  const text = h.sent.map((x) => x.content.text || '').join('\n');
+  assert.match(text, /chat openai\/gpt-oss-20b/);
+  assert.match(text, /ears whisper-large-v3-turbo/);
+  assert.equal(calls.getKeyInfo().models.chat, 'openai/gpt-oss-20b', 'choice cached with the key');
+  const d = await calls.buildDiag(makeDb());
+  assert.match(calls.formatDiag(d), /chat openai\/gpt-oss-20b · ears whisper-large-v3-turbo/);
+  resetHooks();
+});
+
+test('chat 404 mid-call: re-lists, drops the dead model, answers with next', async () => {
+  resetHooks();
+  I.hooks.validateKey = null;
+  const seen = [];
+  let lists = 0;
+  I.hooks.fetch = async (url, opts) => {
+    if (/\/models$/.test(url)) { lists += 1; return modelsResponse(GROQ_DEC_2026); }
+    const body = JSON.parse(opts.body);
+    seen.push(body.model);
+    if (body.model === 'openai/gpt-oss-20b') {
+      return { status: 404, ok: false, text: async () => '{"error":{"message":"The model does not exist or you do not have access to it.","code":"model_not_found"}}' };
+    }
+    return { status: 200, ok: true, text: async () => JSON.stringify({ choices: [{ message: { content: 'ALMEER is not around, I will take your message.' }, finish_reason: 'stop' }] }) };
+  };
+  const text = await I.chatGroq(FAKE_KEY, [{ role: 'user', content: 'hello' }], {});
+  assert.match(text, /take your message/);
+  assert.deepEqual(seen, ['openai/gpt-oss-20b', 'openai/gpt-oss-120b']);
+  assert.ok(lists >= 2, 're-listed after the 404');
+  resetHooks();
+});
+
+test('transcription model discovered, 404 retries with the other Whisper', async () => {
+  resetHooks();
+  I.hooks.validateKey = null;
+  const seen = [];
+  I.hooks.fetch = async (url, opts) => {
+    if (/\/models$/.test(url)) return modelsResponse(GROQ_DEC_2026);
+    const model = opts.body.get('model');
+    seen.push(model);
+    if (model === 'whisper-large-v3-turbo') {
+      return { status: 404, ok: false, text: async () => '{"error":{"code":"model_not_found"}}' };
+    }
+    return { status: 200, ok: true, text: async () => JSON.stringify({ text: 'habari yako' }) };
+  };
+  assert.equal(await I.transcribeGroq(FAKE_KEY, Buffer.alloc(32000)), 'habari yako');
+  assert.deepEqual(seen, ['whisper-large-v3-turbo', 'whisper-large-v3']);
+  resetHooks();
+});
+
+test('video call audio: receiver first, total frames, silent is not UDP', async () => {
+  resetHooks();
+  // Caller speaks during the greeting window, then goes quiet: frames
+  // exist for the call even if the recording window is empty.
+  const fake = makeFakeVoip({ onPlay: (n, call) => { if (n === 1) call.burst(5, 200); } });
+  const db = makeDb();
+  calls.setEnabled(db, true); calls.addAllowed(db, CALLER);
+  const { deps, sent } = callDeps(fake, db);
+  deps.timings = { ...FAST, voicemailWaitMs: 500 };
+  assert.equal(await I.handleIncoming(fake.makeOffer({ isVideo: true }), deps), 'answered');
+  assert.equal(I.diag.lastCall.receiverSubscribed, true);
+  assert.ok(I.diag.lastCall.frames > 0, `total frames counted: ${I.diag.lastCall.frames}`);
+  assert.equal(I.diag.lastCall.video, 'logo');
+  assert.ok(!/blocking the call media|host is blocking/.test(sent[0].content.text),
+    `never blame UDP when frames arrived: ${sent[0].content.text}`);
+  // The verdicts themselves, exactly.
+  assert.match(I.audioVerdict({ framesSeen: 120, loudFrames: 40, receiverSubscribed: true, isVideo: true }, { frames: 0 }),
+    /audio path WORKS.*Not UDP/);
+  assert.match(I.audioVerdict({ framesSeen: 0, loudFrames: 0, receiverSubscribed: true, isVideo: true }, { frames: 0 }),
+    /NO audio frames in the whole video call/);
   resetHooks();
 });

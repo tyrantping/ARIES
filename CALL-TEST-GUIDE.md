@@ -1,4 +1,26 @@
-# ARIES MD 1.0.17 — CALLS test guide
+# ARIES MD 1.0.18 — CALLS test guide
+
+## New in 1.0.18 — the Groq model fix (read this first)
+
+Your key was CORRECT. Whisper heard the caller; chat died with HTTP 404
+because `llama-3.3-70b-versatile` was shut down for free/developer Groq
+accounts on 16 Aug 2026 (enterprise only now). No model is hardcoded any
+more: at `.addkey`, at call start and in `.calldiag`, ARIES asks Groq what
+THIS key can use and picks from that list (Dec 2026: chat
+`openai/gpt-oss-20b`, ears `whisper-large-v3-turbo`, backups ready). If a
+model vanishes or 404s mid-call, it re-lists and retries once with the
+next model. You do NOT need a new key.
+
+Also: the audio receiver is subscribed before the logo track on video
+calls, and reports count TOTAL frames. "Caller spoke, then went quiet"
+will never be reported as blocked UDP again.
+
+Your exact ALMEER logo (white winged shield on black, sent 19 Dec) is now the video-call logo, centred with wings/text fully inside — the placeholder you saw live is gone.
+
+Test: update → `.calldiag` (must show chat + ears models) → voice call
+and talk → video call, screenshot the logo.
+
+---
 
 ## New in 1.0.17 — read this first
 
