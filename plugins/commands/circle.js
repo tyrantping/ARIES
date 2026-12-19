@@ -1,6 +1,6 @@
 'use strict';
 /**
- * ARIES MD — ✧ALMEER INNER CIRCLE✧ (1.0.24, owner only).
+ * ARIES MD — ✧ALMEER INNER CIRCLE✧ (1.0.24, song fallbacks 1.0.25, owner only).
  *
  * LIVE-PROVEN 2026-12-19: .closefriendstest posted a status the test
  * phone showed with a PURPLE RING, the ✧ALMEER INNER CIRCLE✧ list name,
@@ -23,8 +23,11 @@
  *     shape a bot can send. WhatsApp's own Help says one status video is
  *     at most 90 seconds, so the clip is cut to 89 seconds and the reply
  *     says exactly which part was posted. start=0:45 picks the part.
- *   - If the song download or ffmpeg fails, the exact error is shown and
- *     nothing is faked.
+ *   - If the song download or ffmpeg fails, a plain honest reason is
+ *     shown (1.0.25: never raw yt-dlp cookie text) and nothing is faked.
+ *     YouTube bot-block -> cache / downloadable Audius / licensed
+ *     Archive via lib/songSources; mainstream songs often are not there,
+ *     and sending the file + replying .circlepost always works.
  *   - Numbers are masked in every reply. The list itself lives in
  *     data/aries.json on your panel (values.innerCircle), so it survives
  *     restarts and updates (data/ is protected by .update).
@@ -159,6 +162,8 @@ const HELP = [
   '*3. Post a song by name:*',
   '.circlesong faded alan walker',
   '.circlesong faded alan walker start=0:45   (start at the chorus)',
+  '.circlesong <direct .mp3 link / SoundCloud link / downloadable Audius link>',
+  'If YouTube is bot-blocking this panel I try downloadable Audius and licensed Internet Archive — mainstream songs often are not there. The always-works route: send the song file here, then reply to it with .circlepost.',
   '',
   'They see a purple ring and your circle name. Nobody outside the circle sees anything — never all contacts.',
   `Honest limit: WhatsApp allows one status video of at most ${STATUS_VIDEO_LIMIT} seconds, so a song is posted as a ${CLIP_SECONDS}-second clip (the reply tells you which part). Use start= to choose the best part.`,
@@ -353,7 +358,7 @@ function parseStart(token) {
   return parts.reduce((acc, n) => acc * 60 + n, 0);
 }
 
-async function postAudioAsStatus(ctx, circle, aud, { buffer, ext, mimetype, title, start = 0, duration = 0 }) {
+async function postAudioAsStatus(ctx, circle, aud, { buffer, ext, mimetype, title, start = 0, duration = 0, source = '', cached = false }) {
   const caption = `🎵 ${title}\n${circle.name}`;
   const make = videoMakerOverride || makeLogoVideo;
   let video = null;
@@ -371,7 +376,7 @@ async function postAudioAsStatus(ctx, circle, aud, { buffer, ext, mimetype, titl
       ? `🎧 Clip: ${fmtTime(start)}–${fmtTime(Math.min(duration, start + CLIP_SECONDS))} of ${fmtTime(duration)}`
         + (duration - start > CLIP_SECONDS ? ` (WhatsApp allows ${STATUS_VIDEO_LIMIT} seconds per status video — add start=0:45 to post a different part)` : '')
       : `🎧 Up to ${CLIP_SECONDS} seconds (WhatsApp status limit ${STATUS_VIDEO_LIMIT}s).`;
-    return plain(ctx, `${doneLine(circle, aud, `🎵 ${title} — your ALMEER shield + the song`, sent)}\n${clip}`);
+    return plain(ctx, `${doneLine(circle, aud, `🎵 ${title} — your ALMEER shield + the song`, sent)}\n${clip}${source ? `\n📡 Source: ${source}${cached ? ' (from cache)' : ''}` : ''}`);
   }
   // No ffmpeg on this host: try the plain audio status shape, labelled.
   const sent = await ctx.sock.sendMessage('status@broadcast',
@@ -443,24 +448,31 @@ async function cmdCircleSong(ctx) {
   }).join(' ').trim();
   if (!query) {
     return plain(ctx, '🟣 Usage: .circlesong faded alan walker\n'
-      + 'Pick the part: .circlesong faded alan walker start=0:45');
+      + 'Pick the part: .circlesong faded alan walker start=0:45\n'
+      + 'Or a link: direct .mp3, SoundCloud, or downloadable Audius.\n'
+      + 'Always works: send the song file here, then reply to it with .circlepost.');
   }
   if (songBusy) return plain(ctx, '⏳ A circle song is already being prepared. Give it a moment.');
   songBusy = true;
   await plain(ctx, `🔍 Getting *${query.slice(0, 80)}* for ${circle.name}…`);
   try {
     const download = songDownloaderOverride
-      || require('./download/play')._internals.downloadAudioWithYtDlp;
+      || require('./download/play')._internals.downloadSong;
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), 180000);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; abort.abort(); }, 270000);
     if (timer.unref) timer.unref();
     let song;
     try {
       song = await download(query, { signal: abort.signal });
     } catch (err) {
-      return plain(ctx, `❌ Could not get that song — nothing was posted.\nExact error: ${errorText(err)}\n\n`
-        + 'Try a clearer name (.circlesong song title artist) or a YouTube link.\n'
-        + 'Or send the song file here yourself, then reply to it with .circlepost — that always works.');
+      // 1.0.25: plain reason from lib/songSources — never raw yt-dlp
+      // text, never cookie instructions. Nothing is posted.
+      const why = timedOut
+        ? 'That took too long, so I stopped it. Try again, or send the audio file and reply .circlepost.'
+        : (err && err.userMessage)
+          || 'Could not get that song. Send the audio file and reply .circlepost, or send a direct audio/SoundCloud/Audius link.';
+      return plain(ctx, `❌ Nothing was posted.\n${why}`);
     } finally {
       clearTimeout(timer);
     }
@@ -474,6 +486,7 @@ async function cmdCircleSong(ctx) {
     const title = `${song.title || query}${song.artist ? ` — ${song.artist}` : ''}`;
     return await postAudioAsStatus(ctx, circle, aud, {
       buffer: song.buffer, ext: song.ext, mimetype: song.mimetype, title, start, duration,
+      source: song.source || '', cached: Boolean(song.cached),
     });
   } finally {
     songBusy = false;

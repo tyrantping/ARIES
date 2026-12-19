@@ -13,3 +13,6 @@ backups/*
 
 # 1.0.15 CALLS: the Groq key saved with .addkey. NEVER commit this.
 data/private/
+
+# 1.0.25: downloaded song cache + YouTube block memory. Panel-local.
+data/song-cache/

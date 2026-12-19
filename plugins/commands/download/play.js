@@ -13,6 +13,9 @@
  *      title/artist/duration/size caption, then delete the temp dir.
  *   4. One song per chat at a time; .stop aborts the download (the
  *      child process is killed and the promise rejects as "stopped").
+ * 1.0.25: production goes through lib/songSources (cache, direct and
+ * Audius links, this yt-dlp path, downloadable Audius + licensed
+ * Archive fallbacks when YouTube bot-blocks the panel; no cookies).
  * No new dependencies. Tests inject a fake downloader via
  * _setDownloaderForTests — no live downloads in tests.
  */
@@ -24,7 +27,7 @@ const path = require('path');
 const os = require('os');
 
 const MAX_MINUTES = 25;
-const SEARCH_TIMEOUT_MS = 170000;
+const SEARCH_TIMEOUT_MS = 270000; // per-source caps inside lib/songSources; this is the hard ceiling
 const MAX_FILE_MB_FALLBACK = 50;
 
 const isUrl = (s) => /^https?:\/\//i.test(String(s || '').trim());
@@ -123,7 +126,16 @@ async function downloadAudioWithYtDlp(query, { signal, onChild } = {}) {
   }
 }
 
-// Injectable downloader (tests replace this; production uses yt-dlp).
+/**
+ * 1.0.25: the full chain (lib/songSources) — cache, direct/Audius links,
+ * this same yt-dlp path, then downloadable Audius + licensed Internet
+ * Archive when YouTube bot-blocks the panel. No cookies, no evasion.
+ */
+async function downloadSong(query, opts = {}) {
+  return require('../../../lib/songSources').downloadSong(query, { ...opts, ytDlp: downloadAudioWithYtDlp });
+}
+
+// Injectable downloader (tests replace this; production uses the chain).
 let downloaderOverride = null;
 function _setDownloaderForTests(fn) {
   downloaderOverride = fn || null;
@@ -144,8 +156,9 @@ async function handlePlay(ctx) {
   const query = String(ctx.text || '').trim();
   if (!query) {
     await ctx.reply(
-      '🎵 *Usage:* .play <song name or YouTube URL>\n\n' +
-      'Examples:\n• .play faded alan walker\n• .play https://youtu.be/xxxxx\n\nCancel with .stop'
+      '🎵 *Usage:* .play <song name or link>\n\n' +
+      'Examples:\n• .play faded alan walker\n• .play https://soundcloud.com/artist/track\n• .play https://example.com/song.mp3 (direct audio)\n• a downloadable Audius link works too\n\n' +
+      'If YouTube is bot-blocking this panel, I try downloadable Audius and licensed Internet Archive — mainstream songs often are not there. Cancel with .stop'
     );
     return;
   }
@@ -157,12 +170,14 @@ async function handlePlay(ctx) {
   const job = { abort, child: null, startedAt: Date.now() };
   activeJobs.set(ctx.chatId, job);
   await ctx.reply(`🔍 Searching for *${query.slice(0, 80)}*…`);
+  let timedOut = false;
   try {
-    const download = downloaderOverride || downloadAudioWithYtDlp;
+    const download = downloaderOverride || downloadSong;
     const song = await Promise.race([
       download(query, { signal: abort.signal, onChild: (c) => { job.child = c; } }),
       new Promise((_, reject) => {
         const t = setTimeout(() => {
+          timedOut = true;
           abort.abort();
           reject(new Error('Song search timed out.'));
         }, SEARCH_TIMEOUT_MS);
@@ -170,7 +185,7 @@ async function handlePlay(ctx) {
         abort.signal.addEventListener('abort', () => clearTimeout(t), { once: true });
       }),
     ]);
-    if (abort.signal.aborted) return; // stopped — .stop already replied
+    if (abort.signal.aborted && !timedOut) return; // stopped — .stop already replied
     const limit = maxMb(ctx) * 1024 * 1024;
     if (song.buffer.length > limit) {
       await ctx.reply(`❌ That song is ${(song.buffer.length / 1048576).toFixed(1)} MB — over the ${maxMb(ctx)} MB download limit.`);
@@ -185,6 +200,7 @@ async function handlePlay(ctx) {
       `🎵 *${title}*\n` +
       (song.artist ? `👤 ${song.artist}\n` : '') +
       `⏱️ ${fmtDuration(song.duration)} · 📦 ${(song.buffer.length / 1048576).toFixed(2)} MB\n` +
+      (song.source ? `📡 Source: ${song.source}${song.cached ? ' (from cache)' : ''}\n` : '') +
       `> ✦ ARIES MD ✦`;
     await ctx.sock.sendMessage(ctx.chatId, {
       audio: song.buffer,
@@ -202,9 +218,12 @@ async function handlePlay(ctx) {
       },
     }, { quoted: ctx.msg });
   } catch (err) {
-    if (err && (err.stopped || abort.signal.aborted)) return; // .stop handled it
+    if (!timedOut && err && (err.stopped || abort.signal.aborted)) return; // .stop handled it
     try {
-      await ctx.reply('❌ *Couldn\'t get that song.*\nTry a clearer name, e.g. _.play song title artist_, or send a YouTube link.');
+      // Plain, honest reason from lib/songSources — never raw yt-dlp text.
+      await ctx.reply(timedOut
+        ? '❌ *That took too long, so I stopped it.* Try again, or send the audio file / a direct audio link.'
+        : `❌ *Couldn't get that song.*\n${(err && err.userMessage) || 'Try a clearer name, e.g. _.play song title artist_, or send the audio file / a direct audio, SoundCloud or downloadable Audius link.'}`);
     } catch { /* reply failed */ }
   } finally {
     activeJobs.delete(ctx.chatId);
@@ -218,10 +237,10 @@ module.exports = {
   aliases: {
     play: ['ytmp3', 'music', 'song', 'mp3'],
   },
-  description: 'Play / download a song — .play <song name or YouTube URL>. Cancel with .stop.',
+  description: 'Play / download a song — .play <song name, direct audio, SoundCloud or downloadable Audius link>. Legal fallbacks if YouTube blocks the panel. Cancel with .stop.',
   execute: async (ctx) => {
     if (ctx.command === 'stop') return handleStop(ctx);
     return handlePlay(ctx);
   },
-  _internals: { activeJobs, downloadAudioWithYtDlp, fmtDuration, isUrl, _setDownloaderForTests },
+  _internals: { activeJobs, downloadAudioWithYtDlp, downloadSong, fmtDuration, isUrl, _setDownloaderForTests },
 };

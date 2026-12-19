@@ -1,4 +1,4 @@
-# 🟣 ✧ALMEER INNER CIRCLE✧ — ARIES 1.0.24
+# 🟣 ✧ALMEER INNER CIRCLE✧ — ARIES 1.0.25
 
 Proven live 2026-12-19: purple ring, your circle name, and WhatsApp's own
 sheet saying only people in the circle can see the status.
@@ -27,8 +27,34 @@ WhatsApp allows one status video of at most 90 seconds, so the clip is
 89 seconds and the reply tells you exactly which part went up.
 `start=0:45` starts at the chorus.
 
-If a download ever fails: send the song file to the bot yourself, then
-reply to it with `.circlepost`. That always works.
+### When YouTube blocks the panel (1.0.25)
+
+YouTube told the panel "Sign in to confirm you're not a bot". ARIES does
+**not** use cookies or sign-in tricks. She remembers the block for 6 hours
+(so she does not waste time re-hitting the wall) and tries, in order:
+
+1. Her cache — a song she already got once comes back instantly.
+2. A link you sent: direct `.mp3`/`.m4a`/`.ogg` audio, a downloadable
+   Audius track, or a SoundCloud link.
+3. Audius, but **only** tracks the artist marked downloadable, and only
+   a strict title/artist match — never a random song.
+4. Internet Archive, Creative Commons / public domain only.
+
+The reply always names the source. Honest limit: mainstream originals
+often are not in those catalogues — for Faded, Audius had covers/remixes
+and none downloadable (checked live 2026-12-19); the Archive may hold a
+labelled remix, and the title will say so. If nothing matching is found
+she says exactly that and posts nothing.
+
+**The always-works route:** send the song file to the bot yourself, then
+reply to it with `.circlepost`. Same shield video, same purple ring, no
+YouTube involved at all.
+
+```
+.circlesong https://soundcloud.com/artist/track
+.circlesong https://example.com/my-song.mp3
+.play miss you middle child
+```
 
 ## 3. Everything else
 

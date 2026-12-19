@@ -96,7 +96,7 @@ test('circlesong: download, start=, honest clip note, failure posts nothing', as
     const before = h.sent.length;
     const r2 = await h.run('circlesong', 'zzzz');
     assert.equal(h.sent.length, before);
-    assert.match(r2, /Exact error: yt-dlp/); assert.match(r2, /reply to it with \.circlepost/);
+    assert.match(r2, /Nothing was posted/); assert.doesNotMatch(r2, /yt-dlp|cookie/i, '1.0.25: never raw downloader text'); assert.match(r2, /reply \.circlepost/);
   } finally { I._setSongDownloaderForTests(null); I._setVideoMakerForTests(null); }
 });
 

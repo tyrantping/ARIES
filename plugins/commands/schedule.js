@@ -51,6 +51,20 @@ module.exports = {
   execute: async (ctx) => {
     const args = ctx.args || [];
     const sub = String(args[0] || '').toLowerCase();
+    if (sub === 'nativetest' || sub === 'native') {
+      // 1.0.26 / Baileys 7.2.4: WhatsApp itself holds the message.
+      const minutes = Math.min(10080, Math.max(1, Number(args[1]) || 2));
+      const text = args.slice(Number(args[1]) ? 2 : 1).join(' ').trim()
+        || '✧ᴀʟᴍᴇᴇʀ✧ — native scheduled message test';
+      try {
+        const { nativeSchedule } = require('../../plugins/lab/full')._internals;
+        const { sent, when } = await nativeSchedule(ctx, minutes, text);
+        await ctx.reply(`🧪 Native schedule handed to WhatsApp (id ${(sent && sent.key && sent.key.id) || '?'}), posts ${when.toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' })} Nairobi — even if ARIES is off.\n📸 Screenshot now and when it lands. More: .nativeschedule <minutes> <text>`, { plain: true });
+      } catch (err) {
+        await ctx.reply(`🧪❌ Native schedule refused. Exact error: ${err.message}`, { plain: true });
+      }
+      return;
+    }
     if (sub === 'list' || sub === 'show') return handleList(ctx);
     if (sub === 'cancel' || sub === 'delete' || sub === 'remove') return handleCancel(ctx);
     if (args.length < 3) {

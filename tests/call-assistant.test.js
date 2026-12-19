@@ -509,19 +509,19 @@ test('debug events are types only — payload secrets can never land in diag', (
   resetHooks();
 });
 
-test('optional deps are pinned, Baileys stays exactly 7.2.0, zero git', () => {
+test('optional deps are pinned, Baileys exactly 7.2.4 (ARIES only, user approved), zero git', () => {
   const pkg = require('../package.json');
   const lock = require('../package-lock.json');
-  assert.equal(pkg.version, '1.0.24'); // Inner Circle on Phase 1+2 + CALLS
-  assert.equal(pkg.dependencies['@whiskeysockets/baileys'], '7.2.0');
+  assert.equal(pkg.version, '1.0.26'); // FULL: 7.2.4 + Phase 3/4/5 on 1.0.25
+  assert.equal(pkg.dependencies['@whiskeysockets/baileys'], '7.2.4');
   assert.deepEqual(pkg.optionalDependencies, {
-    baileys: 'npm:@whiskeysockets/baileys@7.2.0',
+    baileys: 'npm:@whiskeysockets/baileys@7.2.4',
     'baileys-voip': '0.1.2',
     'mpg123-decoder': '1.0.3',
     'node-datachannel': '0.33.7',
   });
-  assert.equal(lock.packages['node_modules/@whiskeysockets/baileys'].version, '7.2.0');
-  assert.equal(lock.packages['node_modules/baileys'].version, '7.2.0');
+  assert.equal(lock.packages['node_modules/@whiskeysockets/baileys'].version, '7.2.4');
+  assert.equal(lock.packages['node_modules/baileys'].version, '7.2.4');
   assert.equal(lock.packages['node_modules/baileys'].optional, true);
   assert.equal(lock.packages['node_modules/node-datachannel'].optional, true);
   assert.ok(Object.values(lock.packages).every((p) => !/git\+|github:/.test(p.resolved || '')));

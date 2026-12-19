@@ -1,7 +1,7 @@
 # ARIES MD
 
 A fresh WhatsApp bot built on [Baileys](https://github.com/WhiskeySockets/Baileys)
-(`@whiskeysockets/baileys` 7.2.0, see `package.json`). Original code, written
+(`@whiskeysockets/baileys` exactly 7.2.4 from 1.0.26, see `package.json`). Original code, written
 for this project — no forks, no copied bot code.
 
 Pair it once with a code or QR scan, manage it from the built-in web
@@ -10,6 +10,27 @@ updates for owner approval.
 
 ## Features
 
+- **FULL (1.0.26)** — Baileys 7.2.4 (ARIES only): native WhatsApp scheduled
+  messages, ALMEER sticker pack + sound sticker, username check (claim only
+  with explicit confirm); Phase 4 Swahili/Sheng AI (`.summary`, `.transcribe`,
+  `.tafsiri`) sharing the call assistant's Groq quota with the last 21 turns
+  reserved for calls and no phone numbers sent out; Phase 3/5 owner-only
+  experiments (comments, threads, bare tables, spoilers, themes, quizzes,
+  communities, privacy shield), each risk-labelled, capture-first where
+  Baileys has no real shape. See `FULL-TEST-GUIDE.md`; start with `.fulllab`.
+
+- **Song fallbacks (1.0.25)** — YouTube bot-blocked the live panel
+  ("Sign in to confirm you're not a bot"). ARIES never fights that with
+  cookies or sign-in tricks: she remembers the block for 6 hours and tries,
+  in order, her local song cache (last 30), a direct audio link or a
+  downloadable Audius link you sent, the existing yt-dlp path (a SoundCloud
+  link you supplied goes straight there), downloadable Audius search, then
+  Creative Commons / public-domain Internet Archive — strict title/artist
+  match, never a random song, non-downloadable Audius is never ripped,
+  private/local links refused, source shown on every song. Honest: the
+  mainstream original often is not in those catalogues (a labelled remix
+  sometimes is); the always-works route is sending the file yourself and
+  replying `.circlepost`. `lib/songSources.js`.
 - **✧ALMEER INNER CIRCLE✧ (1.0.24)** — live-proven purple-ring statuses.
   `.circle add <number>`, `.circlepost <text>` or reply to a photo/video/song,
   `.circlesong <song name> [start=0:45]` (89-second shield-video clip;

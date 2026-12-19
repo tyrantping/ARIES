@@ -152,7 +152,7 @@ const LAB_LIST = [
 async function cmdLab(ctx) {
   const s = labCapture.status();
   await plain(ctx, [
-    '🧪 *ARIES MD LAB — 1.0.24* (owner only)',
+    '🧪 *ARIES MD LAB — 1.0.26* (owner only) · new FULL tests: .fulllab',
     `Baileys: ${baileysVersion()} · capture: ${s.enabled ? 'ON' : 'off'} · seen ${s.seen} · kept ${s.kept} · stored ${s.stored}/${s.max}`,
     '',
     ...LAB_LIST.map(([c, d]) => `${c}\n   ${d}`),
@@ -724,7 +724,7 @@ async function cmdStatusLink(ctx){
  const aud=statusAudience(ctx,extra); if(!aud) return plain(ctx,NO_AUDIENCE);
  const {generateWAMessageFromContent}=require('@whiskeysockets/baileys');
  const msg=generateWAMessageFromContent('status@broadcast',{
-  extendedTextMessage:{text:`✧ALMEER✧\n${url}`,matchedText:url,canonicalUrl:url,title:'✧ALMEER✧',description:'ARIES MD Phase 2 immersive link test'},
+  extendedTextMessage:{text:`✧ALMEER✧\n${url}`,matchedText:url,title:'✧ALMEER✧',description:'ARIES MD Phase 2 immersive link test'},
   statusLinkPreviewMetadata:{style:3}}, {userJid:ctx.sock.user&&ctx.sock.user.id});
  await ctx.sock.relayMessage('status@broadcast',msg.message,{messageId:msg.key.id,statusJidList:aud.list});
  return plain(ctx,`🧪 Immersive status link EXPERIMENT sent (${url}), ${aud.note}, id ${msg.key.id}.\n⚠️ Style IMMERSIVE=3 is real proto; the phone may fall back to a normal link or plain text.\n📸 Screenshot on test phone: full-bleed card = pass.`);

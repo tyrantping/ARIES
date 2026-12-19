@@ -100,7 +100,7 @@ test('loader finds the lab with no duplicates and the menu puts Lab last', () =>
   const labCat = cats.find((c) => c.name === 'Lab');
   // 20 lab tests (13 from 1.0.14 + 7 Phase 1 in 1.0.22) + the 5 CALLS
   // commands (.addkey, .callassistant, .callallow, .callblock, .calldiag).
-  assert.ok(labCat && labCat.commands.length === 32);
+  assert.ok(labCat && labCat.commands.length === 65); // 32 before + 33 FULL (1.0.26)
   assert.equal(menu.TEXT_CATEGORY_TITLES.Lab, '✠ 𝕷𝖆𝖇:');
 });
 
@@ -518,7 +518,7 @@ test('Phase 1 replies are plain and .lab lists the new tests', async () => {
     assert.ok(h.replies.every((r) => r.opts && r.opts.plain === true), c);
   }
   const list = await run('lab');
-  assert.match(lastReply(list), /ARIES MD LAB — 1\.0\.24/);
+  assert.match(lastReply(list), /ARIES MD LAB — 1\.0\.26/);
   for (const c of ['.sheettest', '.sharehistory', '.accounthealth', '.datepoll', '.loctest', '.addresstest', '.livetest']) {
     assert.ok(lastReply(list).includes(c), c);
   }
