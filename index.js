@@ -39,6 +39,7 @@ const antiGuard = require('./lib/antiGuard');
 const { messageStore } = require('./lib/messageStore');
 const permissions = require('./lib/permissions');
 const viewonceTrigger = require('./lib/viewonceTrigger');
+const labCapture = require('./lib/labCapture'); // 1.0.14 LAB: off by default, in-memory only
 const { extractViewOnce, tryDownloadViewOnce, upsertViewOnce } = viewonceTrigger;
 const viewOnceCache = viewonceTrigger.cache; // recent view-once messages, by id
 const cacheViewOnce = viewonceTrigger.cacheViewOnce;
@@ -613,10 +614,19 @@ async function connectWhatsApp(dashboardServer, urlReady) {
         // LID sources: the live socket user (Baileys 7.2 sets user.lid)
         // and the saved credentials (creds.me.lid).
         try {
-          const meId = thisSock.user && thisSock.user.id;
+          const identityCandidates = [
+            thisSock.user && thisSock.user.id,
+            state.creds && state.creds.me && state.creds.me.id,
+          ].filter(Boolean).map(String);
+          // Prefer the phone JID as the canonical owner number when the
+          // socket exposes both phone and LID identities.
+          const meId = identityCandidates.find((id) => id.includes('@s.whatsapp.net'))
+            || identityCandidates.find((id) => !id.includes('@lid'))
+            || identityCandidates[0] || '';
           const digits = meId ? String(meId).split(':')[0].replace(/[^0-9]/g, '') : '';
           const meLid = (thisSock.user && thisSock.user.lid)
-            || (state.creds && state.creds.me && state.creds.me.lid) || '';
+            || (state.creds && state.creds.me && state.creds.me.lid)
+            || identityCandidates.find((id) => id.includes('@lid')) || '';
           const lidDigits = meLid ? String(meLid).split('@')[0].split(':')[0].replace(/[^0-9]/g, '') : '';
           const envDigits = (config.OWNER_NUMBER || '').replace(/[^0-9]/g, '');
           if (digits && !envDigits) {
@@ -688,8 +698,13 @@ async function connectWhatsApp(dashboardServer, urlReady) {
       }
     });
 
-    thisSock.ev.on('messages.upsert', async ({ messages }) => {
+    thisSock.ev.on('messages.upsert', async ({ messages, type }) => {
       for (const msg of messages || []) {
+        try {
+          // 1.0.14 LAB capture: first, fast, no I/O, never throws, and a
+          // no-op unless the owner armed it with .labcapture on.
+          labCapture.observe(msg, type);
+        } catch { /* a diagnostic must never break message handling */ }
         try {
           // Status automation runs for every message, not only commands.
           await statusHandler.handleStatusMessage(thisSock, msg, { config, db, logger });

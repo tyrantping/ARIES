@@ -10,6 +10,18 @@ updates for owner approval.
 
 ## Features
 
+- **Owner auto-detection** — the account that links by pairing code or QR is
+  automatically recorded as owner. Owner commands work in DMs and groups;
+  `fromMe` messages are recognized across chats, and non-owner senders are denied.
+- **Status automation** — `.autoview all|select` with a private owner-only
+  contact allow-list (`.addview`, `.delview`, `.listview`); configurable
+  `.autoreact` modes (`default`, `normal`, `multiple`, `almeer`, `custom`),
+  custom emoji lists, and optional selected-contact reaction scope.
+- **ALMEER brand mark** — black-and-white A/ALMEER SVG artwork is included at
+  `assets/ALMEER-REACTION-MARK.svg`. A status reaction is a text field, not
+  an image, so ALMEER mode sends the owner's exact two-line design
+  (✧ALMEER✧ over ✦•┈┈ ✠ ┈┈•✦) as reaction text.
+
 - **Pairing** — link with a pairing code or QR code; Chrome (Ubuntu) by
   default, Android identity opt-in via `WA_BROWSER=android`.
 - **Web dashboard** — status, pairing, plugins, toggles, AI settings,
@@ -380,6 +392,175 @@ The image is `node:24-alpine`, runs as a non-root user, and health-checks
 6. **Port:** the panel-allocated port (`SERVER_PORT` / `ALLOCATED_PORT` /
    `PANEL_PORT`) now wins over `PORT`. Don't copy `.env.example` to
    `.env` with `PORT=3000` — leave `PORT` unset on panels.
+
+## Status command reference
+
+```text
+.autoview on|off
+.autoview all|select
+.addview 2547XXXXXXXX
+.delview 2547XXXXXXXX
+.listview
+
+.autoreact on|off
+.reactmode default|normal|multiple|almeer|custom
+.setreact 🖤
+.addreact 🔥
+.delreact 🔥
+.listreact
+.reactscope all|select
+.addreactcontact 2547XXXXXXXX
+.delreactcontact 2547XXXXXXXX
+.listreactcontacts
+```
+
+`multiple` rotates randomly through the configured emoji list, using one
+native reaction per status. Arbitrary image files cannot be native WhatsApp
+reactions, so the bundled ALMEER graphic stays a brand asset; `almeer` mode
+sends the two-line text design below, and `almeer1` the one-line fallback.
+
+```text
+.autoreact on almeer    ✧ALMEER✧  /  ✦•┈┈ ✠ ┈┈•✦  (two lines, fresh-install default)
+.autoreact on almeer1   ✧ALMEER✧                     (one line)
+.autoreact on mid1      spacer tests: push ✧ᴀʟᴍᴇᴇʀ✧ right, into the
+.autoreact on mid2      empty black space before the message icon.
+.autoreact on mid3      mid1 Braille blanks · mid2 Hangul fillers ·
+.autoreact on mid4      mid3 em spaces · mid4 non-breaking spaces (all
+.autoreact on mid5      behind a visible ✧ anchor) · mid5 ⬛ black
+.autoreact on mid6      squares · mid6 ┈ dashes
+.autoreact on mid1 ✧ᴀʟᴍᴇᴇʀ✧   (write ANY name yourself; spacers automatic,
+                                      your name never changed)
+.autoreact on mid1:5   choose the spacer count yourself (0-30, mid1-mid6)
+.autoreact on mid1:5 ✧ᴀʟᴍᴇᴇʀ✧   (your count + your exact name)
+.autoreact on 🔥 | random | ❤️,🔥,😂
+```
+
+## What's new in 1.0.14 — LAB
+
+- **ARIES MD LAB, owner only.** ARIES is the prototype, so new WhatsApp
+  ideas are tested live here first and only what works moves to RIOT.
+  Start with `.lab`. Full order, screenshots and what each outcome means:
+  **LAB-TEST-GUIDE.md**.
+- Real sends, honest results: `.groupstatus`, `.mentionstatus`,
+  `.imagepoll`, `.eventtest`, `.waveart`, `.statustest color|audio`,
+  `.covertest`, `.tagtest`, `.cardtest`, `.copytest`, `.albumtest`. Every
+  reply says what was sent, where, what to screenshot, and the exact error
+  if WhatsApp refused. Chat tests land in the chat you type them in (use
+  your test chat/group); status tests go to **you only** unless you add one
+  test number, and the audience size is always printed.
+- `.statustest poll` is a labelled **experiment**: Baileys 7.2.0 only tags
+  the `STATUS_POLL` link, it does not build WhatsApp's own status-poll
+  inside, so WhatsApp may show it, split it, or drop it.
+- Status **question / Add Yours are not faked**. Those commands post
+  nothing; they arm `.labcapture`, which records the real shape of a
+  genuine one when it arrives (off by default, in memory only, secrets
+  stripped, ordinary chats never stored) so the next build can copy
+  WhatsApp instead of guessing.
+- Lab artwork, tone and PDF live in `assets/lab/`, generated at build time
+  because the bot has no image/audio encoder. Baileys is still exactly
+  7.2.0 and nothing from 1.0.13 was removed or changed in behaviour; the
+  menu gained a Lab section last.
+
+## What's new in 1.0.13
+
+- **Black hearts removed — name only.** Live test of 1.0.12 (2026-12-18
+  screenshot): `.autoreact on mid1:7` was perfect, the small name clear in
+  the middle black space on one line. The built-in mid1-mid6 design is now
+  exactly `✧ᴀʟᴍᴇᴇʀ✧`, no 🖤 anywhere; the ✧ anchor, calibrated spacer
+  counts, adjustable count (`mid1:7` etc.), and everything else are
+  unchanged. A name you write yourself is still kept exactly as written,
+  hearts included if you type them. To get the new no-hearts default for
+  sure (this also clears any saved written name, and mid1's default count
+  is already 7): `.autoreact on mid1`
+- Honest limit: without the two hearts the design is narrower, so it may
+  sit slightly left of where the heart version ended; raise the number
+  (e.g. `.autoreact on mid1:9`) if you want it further right. One fresh
+  status per number.
+
+## What's new in 1.0.12
+
+- **The name in the middle, on one line — spacers calibrated, count
+  adjustable by you.** Live test of 1.0.11 (2026-12-18 screenshot): the
+  unseen blanks DO have width in WhatsApp, but 14 Braille blanks were too
+  many — the reaction wrapped, leaving the first 🖤 alone in the middle
+  and ✧ᴀʟᴍᴇᴇʀ✧🖤 back at the bottom-left on the next line. Defaults are
+  now sized to keep the whole design on one line, name starting just
+  right of "Just now": `mid1` Braille blanks x7, `mid2` Hangul fillers
+  x4, `mid3` em spaces x4, `mid4` non-breaking spaces x7, `mid5` ⬛ x2,
+  `mid6` ┈ x4. Anchors, the small design, and your own written name are
+  unchanged.
+- **Tune it yourself, no new build ever needed for spacing:**
+  `.autoreact on mid1:5` sets exactly 5 spacers (any whole number 0-30,
+  same for mid2-mid6, also `.reactmode mid1:5`), and
+  `.autoreact on mid1:5 🖤✧ᴀʟᴍᴇᴇʀ✧🖤` takes your count plus your exact
+  name, kept character for character. The keyword and count are stored,
+  so it survives a restart; no count means the calibrated default, and
+  changing only the number keeps your saved name. A count outside 0-30
+  is rejected with nothing changed. `.statusdiag` shows the mode and the
+  spacer count.
+- The wrap lesson, for tuning: **too many blanks and WhatsApp wraps the
+  name to the next line — lower the number. Name still too far left —
+  raise it.** One fresh status per number you try.
+- Honest limit: the new defaults are estimated from one screenshot on
+  one phone (720px wide). Another phone, a longer saved contact name, or
+  a bigger WhatsApp font can shift where the wrap happens — that is
+  exactly what the adjustable count is for. Which unseen spacer each
+  phone honours best is still a live test; `mid5`/`mid6` always take
+  width but can be seen.
+
+## What's new in 1.0.11
+
+- Spacer test modes `mid1`-`mid6` for the small design `🖤✧ᴀʟᴍᴇᴇʀ✧🖤`.
+  Live test of 1.0.10 (2026-12-18) proved auto-react works and WhatsApp
+  draws two real lines, anchored at the avatar's bottom and growing
+  upward — but the small one-line design sits over "Just now", and
+  copy-pasted leading blanks moved nothing (chat copy can strip them, and
+  Android/WhatsApp can trim leading blank-like characters). So the spacers
+  are now built into the bot as explicit escapes, only the mode keyword is
+  stored, and nothing is trimmed on the reaction path. `mid1`-`mid4` start
+  with a visible `✧` anchor so their blanks are internal: Braille blanks
+  (U+2800 x14), Hangul fillers (U+3164 x7), em spaces (U+2003 x7),
+  non-breaking spaces (U+00A0 x14). `mid5` is ⬛ x4 and `mid6` is ┈ x8.
+- Honest limit: which invisible spacer WhatsApp actually honours is
+  unknown until a live test on a phone — it may collapse some of them to
+  zero width. `mid5`/`mid6` are guaranteed width but visible-ish (black
+  squares are near-invisible in dark mode and obvious in light mode).
+  You can also WRITE THE NAME YOURSELF: `.autoreact on mid1 🖤✧ᴀʟᴍᴇᴇʀ✧🖤`
+  — or any name at all there. The unseen spacers go in front
+  automatically, your characters are used exactly as you wrote them
+  (nothing added, nothing changed, spaces kept), and it is stored so it
+  survives a restart. `.autoreact on mid1` with no name goes back to the
+  small ALMEER design. Same for mid2-mid6.
+  Test one mode per fresh status and check the viewed-by list;
+  `.statusdiag` now shows the active mode. Default, `almeer`, `almeer1`,
+  single / random / comma-list / normal / multiple / custom / scope
+  behaviour is unchanged.
+
+## What's new in 1.0.10
+
+- The owner's exact status-reaction design is now the fresh-install default
+  and the `almeer` mode, two lines: `✧ALMEER✧` over `✦•┈┈ ✠ ┈┈•✦`.
+  `.autoreact on almeer` sets it, `.autoreact on almeer1` sets the one-line
+  `✧ALMEER✧` fallback, and single-emoji / `random` / comma-list / normal /
+  multiple / custom / selected-contact behaviour from 1.0.9 is preserved.
+  An explicitly owner-stored emoji is never overwritten by the new default.
+- Honest limit, untested live: WhatsApp's status screen was built for one
+  emoji. It may render the reaction as two lines, squeeze it into one line,
+  or clip the divider. Letters and text crosses are painted grey by the app;
+  no code can colour them. Test with a real status, and use `almeer1` if the
+  bottom line is clipped.
+- Fixed three 1.0.9 test failures found while building: a selected-contacts
+  list could match a non-selected poster via the chat's `remoteJidAlt`
+  (now only the poster's own `participantAlt` counts), `.statusdiag` showed
+  the wrong reaction for legacy/ALMEER settings, and a dashboard test still
+  expected version 1.0.8.
+
+## What's new in 1.0.9
+
+- Added owner-only all/selected status-view controls and private contact lists.
+- Added default black-heart, normal, rotating multiple/custom emoji, and ALMEER A-mark status-reaction modes.
+- Added selected-contact reaction scope and the black/white ALMEER SVG brand mark.
+- Strengthened linked-account owner detection with saved credential identity fallback.
 
 ## What's new in 1.0.8
 

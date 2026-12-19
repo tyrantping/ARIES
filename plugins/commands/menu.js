@@ -49,6 +49,7 @@ const TEXT_CATEGORY_TITLES = {
   Owner: '✠ 𝕺𝖜𝖓𝖊𝖗:',
   Channel: '✠ 𝕮𝖍𝖆𝖓𝖓𝖊𝖑:',
   'Rich HTML': '✠ 𝕽𝖎𝖈𝖍 𝕳𝕿𝕸𝕷:',
+  Lab: '✠ 𝕷𝖆𝖇:',
 };
 
 /**
@@ -120,7 +121,8 @@ const MENU_CATEGORIES = [
 ];
 
 /** Display order for the main categories; anything else is appended alphabetically. */
-const CATEGORY_ORDER = ['General', 'Download', 'Group', 'AI', 'Status', 'Owner', 'Channel', 'Rich HTML'];
+// Lab (1.0.14) goes last, after the eight specified categories.
+const CATEGORY_ORDER = ['General', 'Download', 'Group', 'AI', 'Status', 'Owner', 'Channel', 'Rich HTML', 'Lab'];
 
 /** Loader category (lowercase) -> display category. */
 function displayCategory(loaderCategory) {

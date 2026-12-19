@@ -74,7 +74,9 @@ module.exports = {
         '📊 *Status diagnostics*',
         '',
         '👁️ Auto-view status: ' + onOff(t.autoviewstatus),
-        '💬 Auto-react status: ' + onOff(t.autoreactstatus) + ' (emoji: ' + t.autoreactEmoji + ')',
+        '💬 Auto-react status: ' + onOff(t.autoreactstatus) + ' (mode: ' + t.autoreactMode +
+          (t.autoreactMidCount === null || t.autoreactMidCount === undefined ? '' : ', spacers: ' + t.autoreactMidCount) +
+          ', emoji: ' + t.autoreactEmoji + ')',
         '⏱️ Out-of-view (delayed read): ' + onOff(t.outofview) +
           (t.outofview ? ' — delay ' + (t.outofviewDelayMs / 1000) + 's' : ''),
         '🗑️ Auto-delete own status: ' + onOff(t.autodeletestatus) +

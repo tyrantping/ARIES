@@ -323,3 +323,48 @@ test('resolveOutOfViewDelay clamps and falls back to the 30s default', () => {
   assert.equal(statusHandler.resolveOutOfViewDelay(db, -5), 0);
   assert.equal(statusHandler.resolveOutOfViewDelay(db, 99999999), 600000);
 });
+
+
+test('selected auto-view only views statuses from the private allow-list', async () => {
+  statusHandler._resetForTests();
+  const sock = fakeSock();
+  const db = stubDb({ autoviewstatus: true, autoreactstatus: false }, {
+    autoview_mode: 'select', autoview_contacts: ['254711111111'],
+  });
+  const allowed = await statusHandler.handleStatusMessage(sock, statusMsg({ id: 'selected-1' }), { db, logger });
+  const denied = await statusHandler.handleStatusMessage(sock, statusMsg({ id: 'selected-2', sender: '254722222222@s.whatsapp.net' }), { db, logger });
+  assert.equal(allowed.viewed, true);
+  assert.equal(denied.viewed, false);
+  assert.equal(sock.calls.readMessages.length, 1);
+});
+
+test('auto-react default mode uses the black-heart default', async () => {
+  statusHandler._resetForTests();
+  const sock = fakeSock();
+  const db = stubDb({ autoviewstatus: false, autoreactstatus: true }, { autoreact_mode: 'default', autoreact_default: '🖤' });
+  const out = await statusHandler.handleStatusMessage(sock, statusMsg({ id: 'black-heart' }), { db, logger });
+  assert.equal(out.reacted, '🖤');
+});
+
+test('ALMEER reaction mode sends the exact two-line design, not a DM message', async () => {
+  statusHandler._resetForTests();
+  const sock = fakeSock();
+  const db = stubDb({ autoviewstatus: false, autoreactstatus: true }, { autoreact_mode: 'almeer' });
+  const out = await statusHandler.handleStatusMessage(sock, statusMsg({ id: 'almeer-mode' }), { db, logger });
+  assert.equal(out.reacted, '✧ALMEER✧\n✦•┈┈ ✠ ┈┈•✦');
+  assert.equal(sock.calls.sendReaction.length, 1);
+  assert.equal(sock.calls.sendMessage.length, 0);
+});
+
+test('selected auto-react only reacts to numbers in its selected list', async () => {
+  statusHandler._resetForTests();
+  const sock = fakeSock();
+  const db = stubDb({ autoviewstatus: false, autoreactstatus: true }, {
+    autoreact_scope: 'select', autoreact_contacts: ['254711111111'], autoreact_mode: 'default', autoreact_default: '🖤',
+  });
+  const allowed = await statusHandler.handleStatusMessage(sock, statusMsg({ id: 'react-allow' }), { db, logger });
+  const denied = await statusHandler.handleStatusMessage(sock, statusMsg({ id: 'react-deny', sender: '254722222222@s.whatsapp.net' }), { db, logger });
+  assert.equal(allowed.reacted, '🖤');
+  assert.equal(denied.reacted, null);
+  assert.equal(sock.calls.sendReaction.length, 1);
+});
