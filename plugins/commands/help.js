@@ -75,6 +75,10 @@ const HELP = {
   callblock: 'Owner only. Numbers the call assistant will NEVER answer, in every audience mode - left ringing, never rejected.\nUsage: .callblock 2547XXXXXXXX | list | remove 2547XXXXXXXX (.callunblock works too)',
   callassistant: 'Owner only. Voice and video call assistant (ALMEER logo, no camera): voicemail, or an AI receptionist with a validated Groq key. Your phone rings first (default 3s); answer it yourself and the bot stands down. Outgoing calls never touched.\nAudience: allowlist (default), known contacts, or everyone.\nUsage: .callassistant on|off|status|audience everyone|contacts|allowlist|delay <0-30>|minutes <1-15>',
   restart: 'Owner only. Restart the bot itself, no panel visit. It DMs you back online with its version.\nUsage: .restart',
+  circle: 'Owner only. Your purple-ring inner circle.\nUsage: .circle add 2547XXXXXXXX | list | remove <number> | name <name> | clear yes',
+  circlepost: 'Owner only. Post to the inner circle only: violet text, or reply to a photo/video/song.\nUsage: .circlepost <text>',
+  circlesong: 'Owner only. Post a song to the inner circle as ALMEER shield video (89s clip, WhatsApp status limit 90s).\nUsage: .circlesong faded alan walker [start=0:45]',
+  circlehelp: 'Owner only. Plain inner-circle guide with examples.\nUsage: .circlehelp',
 };
 
 

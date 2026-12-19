@@ -152,7 +152,7 @@ const LAB_LIST = [
 async function cmdLab(ctx) {
   const s = labCapture.status();
   await plain(ctx, [
-    '🧪 *ARIES MD LAB — 1.0.23* (owner only)',
+    '🧪 *ARIES MD LAB — 1.0.24* (owner only)',
     `Baileys: ${baileysVersion()} · capture: ${s.enabled ? 'ON' : 'off'} · seen ${s.seen} · kept ${s.kept} · stored ${s.stored}/${s.max}`,
     '',
     ...LAB_LIST.map(([c, d]) => `${c}\n   ${d}`),

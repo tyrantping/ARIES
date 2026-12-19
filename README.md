@@ -10,6 +10,12 @@ updates for owner approval.
 
 ## Features
 
+- **✧ALMEER INNER CIRCLE✧ (1.0.24)** — live-proven purple-ring statuses.
+  `.circle add <number>`, `.circlepost <text>` or reply to a photo/video/song,
+  `.circlesong <song name> [start=0:45]` (89-second shield-video clip;
+  WhatsApp's status limit is 90s). Circle + owner only, never all contacts.
+  See `INNER-CIRCLE-GUIDE.md`.
+
 - **Owner auto-detection** — the account that links by pairing code or QR is
   automatically recorded as owner. Owner commands work in DMs and groups;
   `fromMe` messages are recognized across chats, and non-owner senders are denied.

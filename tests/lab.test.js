@@ -518,7 +518,7 @@ test('Phase 1 replies are plain and .lab lists the new tests', async () => {
     assert.ok(h.replies.every((r) => r.opts && r.opts.plain === true), c);
   }
   const list = await run('lab');
-  assert.match(lastReply(list), /ARIES MD LAB — 1\.0\.23/);
+  assert.match(lastReply(list), /ARIES MD LAB — 1\.0\.24/);
   for (const c of ['.sheettest', '.sharehistory', '.accounthealth', '.datepoll', '.loctest', '.addresstest', '.livetest']) {
     assert.ok(lastReply(list).includes(c), c);
   }

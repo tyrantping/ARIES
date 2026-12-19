@@ -512,7 +512,7 @@ test('debug events are types only — payload secrets can never land in diag', (
 test('optional deps are pinned, Baileys stays exactly 7.2.0, zero git', () => {
   const pkg = require('../package.json');
   const lock = require('../package-lock.json');
-  assert.equal(pkg.version, '1.0.23'); // Phase 1 lab on 1.0.21 CALLS
+  assert.equal(pkg.version, '1.0.24'); // Inner Circle on Phase 1+2 + CALLS
   assert.equal(pkg.dependencies['@whiskeysockets/baileys'], '7.2.0');
   assert.deepEqual(pkg.optionalDependencies, {
     baileys: 'npm:@whiskeysockets/baileys@7.2.0',
