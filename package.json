@@ -7,18 +7,24 @@
     "pino": "10.4.0",
     "qrcode": "1.5.4"
   },
-  "description": "ARIES MD \u2014 a fresh WhatsApp bot built on Baileys",
+  "description": "ARIES MD — a fresh WhatsApp bot built on Baileys",
   "engines": {
     "node": ">=20"
   },
   "license": "MIT",
   "main": "index.js",
   "name": "aries-md",
+  "optionalDependencies": {
+    "baileys": "npm:@whiskeysockets/baileys@7.2.0",
+    "baileys-voip": "0.1.2",
+    "mpg123-decoder": "1.0.3",
+    "node-datachannel": "0.33.7"
+  },
   "scripts": {
     "dev": "node index.js",
     "start": "node index.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js"
   },
   "type": "commonjs",
-  "version": "1.0.14"
+  "version": "1.0.16"
 }

@@ -1,0 +1,531 @@
+'use strict';
+/** tests/call-assistant.test.js — ARIES MD 1.0.15 CALLS.
+ *  No socket, no network, no real key: a fake baileys-voip module and fake
+ *  Groq/TTS hooks run the whole voicemail and AI-receptionist flow, and the
+ *  key store points at a temp directory. What these tests CANNOT prove is
+ *  a real WhatsApp call over UDP — that is the live test in CALL-TEST-GUIDE. */
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const { Readable } = require('node:stream');
+
+const PRIVATE = fs.mkdtempSync(path.join(os.tmpdir(), 'aries-calls-'));
+process.env.ARIES_PRIVATE_DIR = PRIVATE;
+delete process.env.GROQ_API_KEY;
+
+const calls = require('../lib/callAssistant');
+const plugin = require('../plugins/lab/calls');
+const I = calls._internals;
+
+const ME = '254700000001@s.whatsapp.net';
+const CALLER = '254700000002';
+const FAKE_KEY = 'gsk_TESTKEYTESTKEYTESTKEY1234wxyz';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function makeDb() {
+  const toggles = {}; const values = {};
+  return {
+    getToggle: (k, f) => (toggles[k] === undefined ? f : toggles[k]),
+    setToggle: (k, v) => { toggles[k] = !!v; return toggles[k]; },
+    getValue: (k, f) => (values[k] === undefined ? f : values[k]),
+    setValue: (k, v) => { values[k] = v; return v; },
+    get: (k, f) => f,
+  };
+}
+
+function makeCtx(command, opts) {
+  opts = opts || {};
+  const sent = []; const replies = [];
+  const sock = {
+    user: { id: '254700000001:5@s.whatsapp.net' },
+    sendMessage: async (jid, content, options) => {
+      sent.push({ jid, content, options });
+      return { key: { id: `C${sent.length}`, remoteJid: jid } };
+    },
+  };
+  return {
+    ctx: {
+      sock, command, chatId: opts.chatId || ME, isGroup: !!opts.isGroup,
+      args: opts.args || [], text: (opts.args || []).join(' '),
+      sender: ME, fromMe: true, config: { OWNER_NUMBER: '254700000001' },
+      db: opts.db || makeDb(), prefix: '.',
+      msg: { key: { id: 'CMD1', remoteJid: opts.chatId || ME, fromMe: true } },
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      reply: async (text, o) => { replies.push({ text: String(text), opts: o }); },
+    },
+    sent, replies,
+  };
+}
+const run = async (command, opts) => { const h = makeCtx(command, opts); await plugin.execute(h.ctx); return h; };
+const lastReply = (h) => h.replies[h.replies.length - 1].text;
+
+function loudChunk() {
+  const b = Buffer.alloc(640); // 20ms of 16kHz s16le
+  for (let i = 0; i < 320; i += 1) b.writeInt16LE(i % 2 ? 9000 : -9000, i * 2);
+  return b;
+}
+
+/** A fake baileys-voip: real event shapes, instant playback, scripted audio. */
+function makeFakeVoip(opts) {
+  opts = opts || {};
+  const state = { plays: [], managers: [], call: null };
+  class FakePlayer extends EventEmitter {
+    play(resource) {
+      const chunks = [];
+      resource.stream.on('data', (c) => chunks.push(c));
+      resource.stream.on('end', () => {
+        state.plays.push({ bytes: Buffer.concat(chunks).length, inputType: resource.opts.inputType });
+        this.emit('idle');
+        if (opts.onPlay) opts.onPlay(state.plays.length, state.call);
+      });
+    }
+    stop() { return true; }
+  }
+  const voip = {
+    CallStatus: { Active: 'active', Ended: 'ended' },
+    AudioPlayerStatus: { Idle: 'idle' },
+    StreamType: { Raw: 'raw' },
+    createAudioPlayer: () => new FakePlayer(),
+    createAudioResource: (stream, o) => ({ stream, opts: o }),
+    entersState: async (call) => {
+      if (opts.neverActive) throw new Error('timed out waiting for active');
+      return call;
+    },
+    createCallManager: () => {
+      const m = new EventEmitter();
+      m.destroyed = false;
+      m.destroy = async () => { m.destroyed = true; };
+      state.managers.push(m);
+      return m;
+    },
+  };
+  function makeCall() {
+    const call = new EventEmitter();
+    call.stream = new Readable({ read() {} });
+    call.receiver = { subscribe: () => call.stream, speaking: new EventEmitter() };
+    call.subscribe = (p) => { call.player = p; return { player: p, unsubscribe() {} }; };
+    call.hungUp = false;
+    call.hangup = async () => { call.hungUp = true; call.emit('ended'); };
+    call.burst = (delayMs, lengthMs) => {
+      setTimeout(() => {
+        const until = Date.now() + (lengthMs || 300);
+        const timer = setInterval(() => {
+          if (Date.now() >= until) { clearInterval(timer); return; }
+          call.stream.push(loudChunk());
+        }, 20);
+      }, delayMs || 30);
+    };
+    state.call = call;
+    return call;
+  }
+  function makeOffer(o) {
+    o = o || {};
+    return {
+      id: 'CALL1', from: o.from || `${CALLER}:3@s.whatsapp.net`,
+      caller: o.caller || `${CALLER}@s.whatsapp.net`, callerPn: o.callerPn,
+      name: o.name || 'Tester', isVideo: !!o.isVideo, isGroup: !!o.isGroup,
+      rejected: false, accepted: false,
+      async accept() { this.accepted = true; return makeCall(); },
+      async reject() { this.rejected = true; },
+    };
+  }
+  return { voip, state, makeOffer };
+}
+
+const FAST = {
+  activeMs: 2000, voicemailMaxMs: 6000, voicemailSilenceMs: 220, voicemailWaitMs: 2500,
+  utteranceMaxMs: 6000, utteranceSilenceMs: 220, utteranceWaitMs: 2500,
+  pollMs: 10, playbackSlackMs: 3000, maxCallMs: 30000,
+};
+
+function callDeps(fake, db, extra) {
+  const sent = [];
+  const sock = {
+    user: { id: '254700000001:5@s.whatsapp.net' },
+    sendMessage: async (jid, content) => { sent.push({ jid, content }); return { key: { id: 'X' } }; },
+    ...((extra && extra.sock) || {}),
+  };
+  return {
+    sent,
+    deps: {
+      sock, db, voip: fake.voip, config: { OWNER_NUMBER: '254700000001' },
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      timings: FAST,
+    },
+  };
+}
+
+function resetHooks() {
+  I.hooks.voip = undefined; I.hooks.transcribe = null; I.hooks.chat = null;
+  I.hooks.tts = null; I.hooks.fetch = null;
+  delete process.env.GROQ_API_KEY;
+  calls.removeSavedKey();
+  I.resetDiag();
+}
+
+/* ------------------------------------------------------------- unit bits */
+
+test('WAV header is a real 16kHz mono s16le RIFF', () => {
+  const pcm = Buffer.alloc(32000); // exactly 1s
+  const wav = I.pcmToWav(pcm);
+  assert.equal(wav.length, 32044);
+  assert.equal(wav.subarray(0, 4).toString(), 'RIFF');
+  assert.equal(wav.subarray(8, 12).toString(), 'WAVE');
+  assert.equal(wav.readUInt32LE(4), 36 + 32000);
+  assert.equal(wav.readUInt16LE(20), 1);
+  assert.equal(wav.readUInt16LE(22), 1);
+  assert.equal(wav.readUInt32LE(24), 16000);
+  assert.equal(wav.readUInt16LE(34), 16);
+  assert.equal(wav.readUInt32LE(40), 32000);
+  assert.equal(I.pcmSeconds(pcm), 1);
+});
+
+test('TTS chunking stays under the limit and keeps every word', () => {
+  const text = `${'ALMEER will call you back as soon as he is free. '.repeat(12)}Asante sana.`;
+  const pieces = I.chunkText(text, 180);
+  assert.ok(pieces.length > 2);
+  assert.ok(pieces.every((p) => p.length <= 180), pieces.map((p) => p.length).join(','));
+  assert.equal(pieces.join(' ').replace(/\s+/g, ' '), text.replace(/\s+/g, ' ').trim());
+  assert.deepEqual(I.chunkText('   '), []);
+  const long = I.chunkText('x'.repeat(500), 180);
+  assert.ok(long.every((p) => p.length <= 180));
+  assert.equal(I.cleanForSpeech('*Hello* [END] https://x.y/z'), 'Hello');
+});
+
+test('resample 24k -> 16k, clamp, RMS, Swahili sniff, key scrub', () => {
+  const src = new Float32Array(24000).fill(0.5);
+  const pcm = I.floatToPcm16(src, 24000, 16000);
+  assert.equal(pcm.length, 16000 * 2);
+  assert.ok(Math.abs(pcm.readInt16LE(100) - 16384) <= 2);
+  assert.equal(I.floatToPcm16(new Float32Array([5, -5]), 16000, 16000).readInt16LE(0), 32767);
+  assert.equal(I.rmsLevel(Buffer.alloc(640)), 0);
+  assert.ok(I.rmsLevel(loudChunk()) > 0.2);
+  assert.equal(I.detectSwahili('Habari yako, nataka kuongea na ALMEER tafadhali'), true);
+  assert.equal(I.detectSwahili('Hello, is ALMEER there please?'), false);
+  assert.ok(!I.scrub(`bad key ${FAKE_KEY} here`, FAKE_KEY).includes('TESTKEY'));
+  assert.ok(!I.scrub('gsk_SOMEOTHERSECRETVALUE123').includes('SOMEOTHER'));
+});
+
+test('voice clips are real even-length 16kHz PCM', () => {
+  const dir = path.join(__dirname, '..', 'assets', 'calls');
+  for (const name of ['greeting.pcm', 'greeting-ai.pcm', 'filler.pcm', 'goodbye.pcm', 'tone.pcm']) {
+    const b = fs.readFileSync(path.join(dir, name));
+    assert.equal(b.length % 2, 0, name);
+    assert.ok(b.length > 16000, `${name} is ${b.length} bytes`);
+    assert.ok(I.rmsLevel(b.subarray(0, 32000)) > 0.001 || I.rmsLevel(b) > 0.01, `${name} is not silence`);
+  }
+});
+
+test('numbers: country code required, local 07 refused', () => {
+  assert.equal(calls.normaliseNumber('+254 700-000-002'), CALLER);
+  assert.equal(calls.normaliseNumber('00254700000002'), CALLER);
+  assert.equal(calls.normaliseNumber('0700000002'), null);
+  assert.equal(calls.normaliseNumber('hello'), null);
+  assert.equal(calls.normaliseNumber('123'), null);
+});
+
+/* ---------------------------------------------------------------- addkey */
+
+test('.addkey in a DM deletes the message first, saves masked, never quotes or echoes', async () => {
+  resetHooks();
+  const h = await run('addkey', { args: [FAKE_KEY] });
+  assert.deepEqual(h.sent[0].content, { delete: h.ctx.msg.key }, 'delete is the FIRST send');
+  assert.equal(h.replies.length, 0, 'never ctx.reply — a quote would carry the key');
+  assert.ok(h.sent.every((s) => !s.options || !s.options.quoted));
+  const text = h.sent.map((s) => (s.content && s.content.text) || '').join('\n');
+  assert.match(text, /Key saved ••••wxyz/);
+  assert.ok(!text.includes(FAKE_KEY) && !text.includes('TESTKEY'));
+  assert.equal(calls.getKeyInfo().source, 'saved');
+  const mode = fs.statSync(I.keyFile()).mode & 0o777;
+  assert.equal(mode, 0o600);
+  const status = await run('addkey', { args: ['status'] });
+  assert.match(status.sent[0].content.text, /••••wxyz/);
+  assert.ok(!status.sent[0].content.text.includes('TESTKEY'));
+  resetHooks();
+});
+
+test('.addkey refuses groups (and deletes), rejects junk, env wins, remove works', async () => {
+  resetHooks();
+  const g = await run('addkey', { args: [FAKE_KEY], chatId: '123@g.us', isGroup: true });
+  assert.deepEqual(g.sent[0].content, { delete: g.ctx.msg.key });
+  assert.match(g.sent[1].content.text, /never in a group/);
+  assert.equal(calls.getKeyInfo(), null, 'a group key is never saved');
+
+  const junk = await run('addkey', { args: ['short'] });
+  assert.match(junk.sent.map((s) => s.content.text || '').join(' '), /does not look like/);
+  assert.equal(calls.getKeyInfo(), null);
+
+  await run('addkey', { args: [FAKE_KEY] });
+  process.env.GROQ_API_KEY = 'gsk_ENVKEYENVKEYENVKEY9999env1';
+  assert.equal(calls.getKeyInfo().source, 'env');
+  const removed = await run('addkey', { args: ['remove'] });
+  assert.match(removed.sent[0].content.text, /environment variable/);
+  delete process.env.GROQ_API_KEY;
+  assert.equal(calls.getKeyInfo(), null);
+  resetHooks();
+});
+
+/* ------------------------------------------------------ controls + loader */
+
+test('allowlist and toggle commands, off by default', async () => {
+  resetHooks();
+  const db = makeDb();
+  assert.equal(calls.isEnabled(db), false);
+  let h = await run('callallow', { db, args: ['0700000002'] });
+  assert.match(lastReply(h), /country code/);
+  assert.deepEqual(calls.getAllowlist(db), []);
+  h = await run('callallow', { db, args: [`+${CALLER}`] });
+  assert.match(lastReply(h), /added/);
+  assert.match(lastReply(h), /still OFF/);
+  h = await run('callassistant', { db, args: ['on'] });
+  assert.match(lastReply(h), /ON/);
+  assert.match(lastReply(h), /never rejected/);
+  assert.equal(calls.isEnabled(db), true);
+  h = await run('callallow', { db, args: ['list'] });
+  assert.match(lastReply(h), new RegExp(CALLER));
+  h = await run('callallow', { db, args: ['remove', CALLER] });
+  assert.deepEqual(calls.getAllowlist(db), []);
+  h = await run('callassistant', { db, args: ['off'] });
+  assert.equal(calls.isEnabled(db), false);
+  assert.ok(h.replies.every((r) => r.opts && r.opts.plain === true));
+});
+
+test('loader registers the 4 call commands owner-only in Lab', () => {
+  const loader = require('../lib/pluginLoader');
+  loader.load();
+  for (const c of ['addkey', 'callassistant', 'callallow', 'calldiag']) {
+    const entry = loader.getCommand(c);
+    assert.ok(entry, `.${c} registered`);
+    assert.equal(entry.ownerOnly, true, `.${c} owner only`);
+    assert.equal(entry.category, 'lab');
+  }
+});
+
+test('.calldiag tells the truth, masks the key, names the UDP limit', async () => {
+  resetHooks();
+  calls.saveKey(FAKE_KEY);
+  const db = makeDb();
+  calls.addAllowed(db, CALLER);
+  const h = await run('calldiag', { db });
+  const text = lastReply(h);
+  assert.match(text, /call diagnostics/);
+  assert.match(text, /baileys-voip/);
+  assert.match(text, /node-datachannel/);
+  assert.match(text, /••••wxyz/);
+  assert.ok(!text.includes('TESTKEY'));
+  assert.match(text, /UDP/);
+  assert.match(text, /Allowlist: 1/);
+  resetHooks();
+});
+
+/* ----------------------------------------------------------- who is rung */
+
+test('caller resolution: PN, callerPn, LID mapping, never LID digits', async () => {
+  assert.equal(await I.resolveCallerDigits({ caller: `${CALLER}@s.whatsapp.net` }, {}), CALLER);
+  assert.equal(await I.resolveCallerDigits(
+    { caller: '999888777@lid', callerPn: `${CALLER}@s.whatsapp.net` }, {}), CALLER);
+  assert.equal(await I.resolveCallerDigits({ caller: '999888777@lid', from: '999888777:2@lid' }, {}), null);
+  const sock = { signalRepository: { lidMapping: { getPNForLID: async () => `${CALLER}@s.whatsapp.net` } } };
+  assert.equal(await I.resolveCallerDigits({ caller: '999888777@lid' }, sock), CALLER);
+});
+
+test('off / not allowlisted / group / video / unresolved: left ringing, NEVER rejected', async () => {
+  resetHooks();
+  const fake = makeFakeVoip();
+  const db = makeDb();
+  const { deps } = callDeps(fake, db);
+
+  let offer = fake.makeOffer();
+  assert.equal(await I.handleIncoming(offer, deps), 'assistant-off');
+  assert.equal(offer.accepted, false); assert.equal(offer.rejected, false);
+
+  calls.setEnabled(db, true);
+  offer = fake.makeOffer();
+  assert.equal(await I.handleIncoming(offer, deps), 'not-on-allowlist');
+  assert.equal(offer.rejected, false);
+
+  calls.addAllowed(db, CALLER);
+  offer = fake.makeOffer({ isGroup: true });
+  assert.equal(await I.handleIncoming(offer, deps), 'group-call');
+  offer = fake.makeOffer({ isVideo: true });
+  assert.equal(await I.handleIncoming(offer, deps), 'video-call');
+  offer = fake.makeOffer({ caller: '999888777@lid', from: '999888777:2@lid' });
+  assert.equal(await I.handleIncoming(offer, deps), 'caller-number-unresolved');
+  assert.equal(offer.accepted, false); assert.equal(offer.rejected, false);
+  assert.equal(I.diag.callsAnswered, 0);
+  resetHooks();
+});
+
+/* ------------------------------------------------------------- call flow */
+
+test('voicemail end to end: greeting, tone, record, goodbye, WAV to the owner', async () => {
+  resetHooks();
+  const fake = makeFakeVoip({ onPlay: (n, call) => { if (n === 2) call.burst(30, 400); } });
+  const db = makeDb();
+  calls.setEnabled(db, true); calls.addAllowed(db, CALLER);
+  const { deps, sent } = callDeps(fake, db);
+  const offer = fake.makeOffer();
+  assert.equal(await I.handleIncoming(offer, deps), 'answered');
+  assert.equal(offer.rejected, false);
+  assert.equal(fake.state.plays.length, 3, 'greeting + tone + goodbye');
+  assert.ok(fake.state.plays.every((p) => p.inputType === 'raw' && p.bytes > 0));
+  assert.equal(fake.state.call.hungUp, true);
+  assert.match(sent[0].content.text, /ALMEER voicemail/);
+  assert.match(sent[0].content.text, new RegExp(`\\+${CALLER}`));
+  assert.equal(sent[0].jid, ME);
+  assert.equal(sent[1].content.mimetype, 'audio/wav');
+  assert.equal(sent[1].content.ptt, false);
+  assert.equal(sent[1].content.audio.subarray(0, 4).toString(), 'RIFF');
+  assert.ok(sent[1].content.audio.length > 4000);
+  assert.equal(I.diag.lastCall.result, 'voicemail with audio');
+  resetHooks();
+});
+
+test('silent call with no frames says UDP, sends no fake audio', async () => {
+  resetHooks();
+  const fake = makeFakeVoip();
+  const db = makeDb();
+  calls.setEnabled(db, true); calls.addAllowed(db, CALLER);
+  const { deps, sent } = callDeps(fake, db);
+  deps.timings = { ...FAST, voicemailWaitMs: 300 };
+  assert.equal(await I.handleIncoming(fake.makeOffer(), deps), 'answered');
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].content.text, /NO audio frames/);
+  assert.match(sent[0].content.text, /UDP/);
+  resetHooks();
+});
+
+test('media that never goes active: hang up, honest UDP report', async () => {
+  resetHooks();
+  const fake = makeFakeVoip({ neverActive: true });
+  const db = makeDb();
+  calls.setEnabled(db, true); calls.addAllowed(db, CALLER);
+  const { deps, sent } = callDeps(fake, db);
+  assert.equal(await I.handleIncoming(fake.makeOffer(), deps), 'answered');
+  assert.match(sent[0].content.text, /media never connected/);
+  assert.match(sent[0].content.text, /UDP/);
+  assert.equal(fake.state.plays.length, 0);
+  resetHooks();
+});
+
+test('AI receptionist: two turns, filler, [END] never spoken, transcript + summary', async () => {
+  resetHooks();
+  calls.saveKey(FAKE_KEY);
+  const spoken = [];
+  const heard = ['Hello, this is Brian. Is ALMEER there?', 'Tell him the meeting moved to Friday. Goodbye.'];
+  I.hooks.transcribe = async () => heard.shift() || '';
+  let answers = 0;
+  I.hooks.chat = async (messages) => {
+    if (/Summarise/.test(messages[0].content)) return 'Brian called. The meeting moved to Friday.';
+    answers += 1;
+    assert.match(messages[0].content, /never claim to be him/);
+    return answers === 1
+      ? 'Hello Brian, ALMEER is not around right now. What message shall I give him?'
+      : 'Done, I will tell ALMEER the meeting moved to Friday. Goodbye. [END]';
+  };
+  I.hooks.tts = async (text, lang) => { spoken.push({ text, lang }); return Buffer.alloc(16000); };
+  const fake = makeFakeVoip({
+    onPlay: (n, call) => { if (n === 1 || n === 3) call.burst(30, 350); },
+  });
+  const db = makeDb();
+  calls.setEnabled(db, true); calls.addAllowed(db, CALLER);
+  const { deps, sent } = callDeps(fake, db);
+  assert.equal(await I.handleIncoming(fake.makeOffer(), deps), 'answered');
+  // greeting-ai, filler, reply 1, filler, reply 2 — no extra goodbye clip
+  assert.equal(fake.state.plays.length, 5);
+  assert.equal(spoken.length, 2);
+  assert.ok(spoken.every((s) => !/\[END\]/.test(s.text)));
+  const text = sent.map((s) => s.content.text || '').join('\n');
+  assert.match(text, /ALMEER AI call/);
+  assert.match(text, /Brian called\. The meeting moved to Friday\./);
+  assert.match(text, /Caller: Hello, this is Brian/);
+  assert.match(text, /ALMEER AI: Done, I will tell ALMEER/);
+  assert.ok(!text.includes('TESTKEY'));
+  assert.equal(I.diag.lastCall.result, 'AI call with transcript');
+  resetHooks();
+});
+
+test('AI pipeline breaks: falls back to a real voicemail, owner told why', async () => {
+  resetHooks();
+  calls.saveKey(FAKE_KEY);
+  I.hooks.transcribe = async () => { throw new Error('Groq transcription HTTP 500'); };
+  const fake = makeFakeVoip({
+    onPlay: (n, call) => { if (n === 1 || n === 4) call.burst(30, 350); },
+  });
+  const db = makeDb();
+  calls.setEnabled(db, true); calls.addAllowed(db, CALLER);
+  const { deps, sent } = callDeps(fake, db);
+  assert.equal(await I.handleIncoming(fake.makeOffer(), deps), 'answered');
+  assert.match(sent[0].content.text, /could not run/);
+  assert.match(sent[0].content.text, /HTTP 500/);
+  assert.equal(sent[1].content.mimetype, 'audio/wav');
+  resetHooks();
+});
+
+test('attach fails soft without the optional package, and disposes the old manager', async () => {
+  resetHooks();
+  I.hooks.voip = null;
+  assert.equal(await calls.attach({}, { db: makeDb(), logger: { warn: () => {} } }), null);
+  assert.equal(I.diag.attached, false);
+
+  const fake = makeFakeVoip();
+  I.hooks.voip = fake.voip;
+  const db = makeDb();
+  const first = await calls.attach({ user: {} }, { db, logger: { warn: () => {} }, isCurrent: () => true });
+  assert.ok(first);
+  assert.equal(I.diag.attached, true);
+  await calls.attach({ user: {} }, { db, logger: { warn: () => {} }, isCurrent: () => true });
+  assert.equal(fake.state.managers[0].destroyed, true, 'reconnect disposes the old manager');
+  await calls.dispose();
+  resetHooks();
+});
+
+test('debug events are types only — payload secrets can never land in diag', () => {
+  resetHooks();
+  I.recordEvent('relayAllocated');
+  I.recordEvent('mediaConnected');
+  const t = I.recordEvent('x'.repeat(500));
+  assert.ok(t.length <= 60);
+  assert.deepEqual(I.diag.events.map((e) => e.type).slice(0, 2), ['relayAllocated', 'mediaConnected']);
+  assert.ok(I.diag.events.every((e) => Object.keys(e).sort().join(',') === 'at,type'));
+  resetHooks();
+});
+
+test('optional deps are pinned, Baileys stays exactly 7.2.0, zero git', () => {
+  const pkg = require('../package.json');
+  const lock = require('../package-lock.json');
+  assert.equal(pkg.version, '1.0.16'); // CALLS preserved through 1.0.16 SELF-RESTART
+  assert.equal(pkg.dependencies['@whiskeysockets/baileys'], '7.2.0');
+  assert.deepEqual(pkg.optionalDependencies, {
+    baileys: 'npm:@whiskeysockets/baileys@7.2.0',
+    'baileys-voip': '0.1.2',
+    'mpg123-decoder': '1.0.3',
+    'node-datachannel': '0.33.7',
+  });
+  assert.equal(lock.packages['node_modules/@whiskeysockets/baileys'].version, '7.2.0');
+  assert.equal(lock.packages['node_modules/baileys'].version, '7.2.0');
+  assert.equal(lock.packages['node_modules/baileys'].optional, true);
+  assert.equal(lock.packages['node_modules/node-datachannel'].optional, true);
+  assert.ok(Object.values(lock.packages).every((p) => !/git\+|github:/.test(p.resolved || '')));
+  const ignore = fs.readFileSync(path.join(__dirname, '..', '.gitignore'), 'utf8');
+  assert.match(ignore, /data\/private\//);
+});
+
+test('a second call while one is running is left ringing', async () => {
+  resetHooks();
+  const fake = makeFakeVoip({ onPlay: (n, call) => { if (n === 2) call.burst(30, 500); } });
+  const db = makeDb();
+  calls.setEnabled(db, true); calls.addAllowed(db, CALLER);
+  const { deps } = callDeps(fake, db);
+  const first = I.handleIncoming(fake.makeOffer(), deps);
+  await sleep(60);
+  const second = fake.makeOffer();
+  assert.equal(await I.handleIncoming(second, deps), 'already-on-a-call');
+  assert.equal(second.rejected, false);
+  assert.equal(await first, 'answered');
+  resetHooks();
+});

@@ -17,6 +17,20 @@
  *   falls back to the raw array form ['Ubuntu','Chrome','22.04.4'].
  */
 
+// 1.0.16 SELF-RESTART: the process the panel runs becomes a tiny
+// supervisor and NEVER exits; the bot runs as its child. That is the
+// whole fix for ".update installed, then the panel showed stopped" —
+// the old code exited and trusted the panel to restart it, and the
+// owner's panel does not. A detached replacement would not be safe
+// either: Pterodactyl-style panels can stop the container when the
+// main process exits, children and all. See lib/selfRestart.js.
+// --dry-run / --self-test and ARIES_NO_SUPERVISOR=1 run the bot directly.
+const selfRestart = require('./lib/selfRestart');
+if (selfRestart.shouldSupervise()) {
+  selfRestart.runSupervisor({ root: __dirname, entry: __filename });
+  return;
+}
+
 try {
   require('dotenv').config();
 } catch {
@@ -40,6 +54,7 @@ const { messageStore } = require('./lib/messageStore');
 const permissions = require('./lib/permissions');
 const viewonceTrigger = require('./lib/viewonceTrigger');
 const labCapture = require('./lib/labCapture'); // 1.0.14 LAB: off by default, in-memory only
+const callAssistant = require('./lib/callAssistant'); // 1.0.15 CALLS: optional voip, off by default, fail soft
 const { extractViewOnce, tryDownloadViewOnce, upsertViewOnce } = viewonceTrigger;
 const viewOnceCache = viewonceTrigger.cache; // recent view-once messages, by id
 const cacheViewOnce = viewonceTrigger.cacheViewOnce;
@@ -522,6 +537,20 @@ async function connectWhatsApp(dashboardServer, urlReady) {
       logger: require('pino')({ level: 'silent' }),
     });
     sock = thisSock;
+    // 1.0.15 CALLS: attach the optional voice-call manager to THIS socket
+    // (the previous socket's manager is disposed inside, so reconnects
+    // never stack listeners). Not awaited and fully guarded: a missing
+    // optional package or a native module the panel could not install
+    // must never delay or break the link — .calldiag reports it instead.
+    // The assistant itself is off by default and only ever answers
+    // allowlisted numbers; every other call keeps ringing on the phone.
+    try {
+      Promise.resolve(callAssistant.attach(thisSock, {
+        config, db, logger, isCurrent: () => myGen === gen,
+      })).catch((err) => logger.warn('calls', `Call assistant attach failed: ${err.message}`));
+    } catch (err) {
+      logger.warn('calls', `Call assistant attach failed: ${err.message}`);
+    }
     let announced = false;
 
     thisSock.ev.on('creds.update', saveCreds);
@@ -661,29 +690,16 @@ async function connectWhatsApp(dashboardServer, urlReady) {
             }
           } catch { /* discovery must never break the link */ }
         }
-        // 1.0.5: self-update announcement. If .update installed a new
-        // version, data/last-update.json was written before the restart;
-        // tell the owner once, then delete the flag file. Best-effort
-        // and fully guarded — it must never break the link.
+        // 1.0.16: back-online DM. .restart writes
+        // data/restart-marker.json and .update writes
+        // data/last-update.json before the bot restarts itself; on the
+        // next connection the owner gets ONE DM saying the bot is back
+        // and on which version, and the markers are cleared only after
+        // that send succeeds. Best-effort and fully guarded — it must
+        // never break the link.
         try {
-          const fs = require('fs');
-          const path = require('path');
-          const flagPath = path.join(__dirname, 'data', 'last-update.json');
-          if (fs.existsSync(flagPath)) {
-            const info = JSON.parse(fs.readFileSync(flagPath, 'utf8'));
-            const { resolveEffectiveOwnerJid } = require('./auth/owner');
-            const ownerJid = resolveEffectiveOwnerJid(config, db);
-            if (ownerJid && info && info.to) {
-              const npmNote = info.npmInstall && info.npmInstall.ok === false
-                ? `\n⚠️ npm install reported a problem during the update (${info.npmInstall.error || 'see logs'}).`
-                : '';
-              await thisSock.sendMessage(ownerJid, {
-                text: `✅ ARIES MD updated to ${info.to} (from ${info.from || 'unknown'})${npmNote}`,
-              }).catch(() => {});
-            }
-            try { fs.unlinkSync(flagPath); } catch { /* already gone */ }
-          }
-        } catch { /* update announcement must never break the link */ }
+          await selfRestart.announceBackOnline({ sock: thisSock, config, db, root: __dirname });
+        } catch { /* back-online DM must never break the link */ }
         // 1.0.8: persistent scheduler — .schedule / .remind / autostatus.
         // Reloads stored jobs on every (re)connect and fires any that
         // came due while the bot was down. Best-effort: never breaks

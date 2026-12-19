@@ -435,6 +435,57 @@ sends the two-line text design below, and `almeer1` the one-line fallback.
 .autoreact on 🔥 | random | ❤️,🔥,😂
 ```
 
+## What's new in 1.0.16 — SELF-RESTART
+
+- **`.update` no longer leaves the bot stopped.** The old code installed
+  the update, exited, and trusted the panel to restart it. Panels that do
+  not auto-restart simply showed "stopped" until the owner restarted by
+  hand. Now the process the panel runs is a tiny supervisor that **never
+  exits**; the bot runs as its child. `.restart` and `.update` close
+  WhatsApp cleanly, the child exits with an intentional-restart code, and
+  the supervisor starts the bot again on whatever code is on disk. A
+  detached-replacement trick was deliberately not used as the design:
+  Pterodactyl-style panels can stop the whole container when the main
+  process exits, children and all (it remains only as a fallback for
+  unsupervised runs, with that caveat).
+- **`.restart` (owner only)** proves it on your panel without an update.
+  After a restart or update the bot DMs the owner **back online, version
+  X** once WhatsApp connects.
+- **Crash-loop protection:** crashes respawn with backoff (2s-30s); more
+  than 5 crashes that each lived under 30s and ARIES stops honestly with
+  the reason in the log instead of spinning forever. One supervisor per
+  install (verified pid lock), panel stop signals are forwarded to the bot.
+- Sessions, `data/`, `.env` and the `.addkey` key in `data/private/` are
+  untouched. `ARIES_NO_SUPERVISOR=1` runs the bot directly like 1.0.15.
+  **One last manual restart:** updating FROM 1.0.15 or older is done by the
+  old code, which still just exits — so that one update may still need a
+  panel restart. Every restart and update after 1.0.16 is automatic.
+
+## What's new in 1.0.15 — CALLS
+
+- **Voice-call assistant, owner only, OFF by default.** ARIES can answer
+  WhatsApp voice calls from numbers you allow with `.callallow`, and only
+  those. Everyone else — plus group calls, video calls, and a second call
+  while one is running — is left ringing on your phone, never rejected.
+  Full order and pass/fail table: **CALL-TEST-GUIDE.md**.
+- **No key = voicemail:** greeting, tone, up to 60s recorded, the WAV sent
+  to your DM with caller and time. **Free Groq key = AI receptionist:**
+  `.addkey <key>` in your private chat (the message is deleted for
+  everyone, the key is never shown, logged, or stored in the database;
+  `GROQ_API_KEY` in the host environment also works and wins). It listens,
+  transcribes, answers in English or Swahili as ALMEER's assistant — never
+  pretending to be you — takes the message, and sends you the transcript
+  and a summary. If the AI pipeline fails mid-call the caller gets the
+  voicemail instead.
+- `.calldiag` says honestly whether this host can do calls at all.
+  WhatsApp call audio needs **outgoing UDP**; many free panels allow only
+  TCP, and on those the bot answers into silence. That is a host limit,
+  not a bug. The four call packages are optional dependencies, so a host
+  where they cannot install still boots with every normal command working.
+  Baileys is still exactly 7.2.0 (the voip package's unscoped `baileys`
+  peer is pinned by alias to the same 7.2.0), zero git dependencies, and
+  nothing from 1.0.14 was removed.
+
 ## What's new in 1.0.14 — LAB
 
 - **ARIES MD LAB, owner only.** ARIES is the prototype, so new WhatsApp

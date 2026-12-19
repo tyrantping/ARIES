@@ -62,6 +62,11 @@ const HELP = {
   copytest: 'Owner only. Copy-button card (business shape - may not render).\nUsage: .copytest [text]',
   albumtest: 'Owner only. Three pictures sent as one album.\nUsage: .albumtest',
   labcapture: 'Owner only. Record the real shape of incoming special messages (in memory only, secrets stripped, off by default).\nUsage: .labcapture on|off|show [n]|clear',
+  calldiag: 'Owner only. Can this host really do WhatsApp voice calls? Voip/native module, key, allowlist, last call events, and the UDP limit.\nUsage: .calldiag',
+  addkey: 'Owner only, private chat only. Save a Groq key for the AI call receptionist. The message is deleted for everyone and the key is never shown or logged.\nUsage: .addkey <key> | status | remove',
+  callallow: 'Owner only. The only numbers the call assistant may answer. Everyone else rings on your phone like normal.\nUsage: .callallow 2547XXXXXXXX | list | remove 2547XXXXXXXX',
+  callassistant: 'Owner only. Voice-call assistant: voicemail, or an AI receptionist with a Groq key. Off by default, allowlisted numbers only, group/video calls left ringing.\nUsage: .callassistant on|off|status',
+  restart: 'Owner only. Restart the bot itself, no panel visit. It DMs you back online with its version.\nUsage: .restart',
 };
 
 

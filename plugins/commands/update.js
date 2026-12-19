@@ -5,14 +5,17 @@
  * .checkupdate — report whether a newer version exists (or the exact
  * setup steps when no update source is configured).
  * .update — download and install the newer version, then restart the
- * bot so the panel daemon brings it back on the new code. Nothing is
- * installed without the owner running .update.
+ * bot ITSELF on the new code (1.0.16: the supervisor the panel runs
+ * never exits, so no panel auto-restart is needed — the old code
+ * exited and trusted the panel, and the owner's panel just showed
+ * "stopped"). Nothing is installed without the owner running .update.
  *
  * Setup: UPDATE_REPO ("owner/repo") or UPDATE_URL (direct zip URL) in
  * the host env — see UPDATE_SETUP.md. No git is needed on the bot host.
  */
 
 const updater = require('../../lib/updater');
+const selfRestart = require('../../lib/selfRestart');
 
 function isOwner(ctx) {
   try {
@@ -128,11 +131,21 @@ module.exports = {
         ? `\n\n⚠️ Note: npm install reported a problem during the update (${sanitise(result.npmInstall.error || 'see logs')}), but the new code passed its syntax check, so the update went ahead.`
         : '';
       await ctx.reply(
-        `✅ Updated ${result.from} → *${result.to}*.\n\nRestarting now — the bot will come back on the new version.${npmNote}`
+        `✅ Updated ${result.from} → *${result.to}*.\n\nRestarting myself now — no panel restart needed. Give me about 20–60 seconds and I will DM you when I am back online on the new version.${npmNote}`
       );
-      // Give the reply time to send, then exit — the panel daemon
-      // restarts the bot on the new code.
-      setTimeout(() => process.exit(0), 2000);
+      // 1.0.16: NEVER just exit and hope the panel helps. The reply
+      // gets time to send, WhatsApp is closed cleanly, and then either
+      // the supervisor (the process the panel actually runs, which
+      // never exited) starts the bot again on the new code, or — if
+      // this process was somehow unsupervised — a detached replacement
+      // is spawned first. See lib/selfRestart.js.
+      selfRestart.requestRestart({
+        reason: 'update',
+        sock: ctx.sock,
+        delayMs: 2000,
+        fromVersion: result.from,
+        toVersion: result.to,
+      });
     } catch (err) {
       try { await ctx.reply(`❌ Update failed: ${sanitise(err.message || err)}`); } catch (_) {}
     }

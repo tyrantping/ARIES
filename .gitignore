@@ -10,3 +10,6 @@ data/tmp/*
 !data/tmp/.gitkeep
 backups/*
 !backups/.gitkeep
+
+# 1.0.15 CALLS: the Groq key saved with .addkey. NEVER commit this.
+data/private/

@@ -74,7 +74,9 @@ test('loader finds the lab with no duplicates and the menu puts Lab last', () =>
   assert.deepEqual(cats.map((c) => c.name).slice(0, 8),
     ['General', 'Download', 'Group', 'AI', 'Status', 'Owner', 'Channel', 'Rich HTML']);
   const labCat = cats.find((c) => c.name === 'Lab');
-  assert.ok(labCat && labCat.commands.length === 13);
+  // 13 lab tests + the 4 CALLS commands from 1.0.15 (.addkey,
+  // .callassistant, .callallow, .calldiag), which live in Lab on purpose.
+  assert.ok(labCat && labCat.commands.length === 17);
   assert.equal(menu.TEXT_CATEGORY_TITLES.Lab, '✠ 𝕷𝖆𝖇:');
 });
 

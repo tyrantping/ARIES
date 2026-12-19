@@ -82,7 +82,7 @@ Set the var on the panel and restart the bot once.
 | Command | What it does |
 |---|---|
 | `.checkupdate` (alias `.check-update`) | Checks the source. Replies: update available (`1.0.6 → 1.0.7`), up to date, or source unreachable (with the reason). Nothing is downloaded or installed. |
-| `.update` | Only runs when a newer version exists. Downloads the new code, verifies it, backs up the current install, installs it, runs `npm install`, syntax-checks the new `index.js`, then replies and **restarts the bot itself**. The panel daemon brings the bot back on the new version. |
+| `.update` | Only runs when a newer version exists. Downloads the new code, verifies it, backs up the current install, installs it, runs `npm install`, syntax-checks the new `index.js`, then replies and **restarts the bot itself**. Since 1.0.16 the bot brings ITSELF back: the process the panel runs is a tiny supervisor that never exits, so no panel auto-restart is needed. It DMs the owner "back online" with the version. `.restart` tests the same mechanism without an update. |
 
 Nothing is ever installed without the owner running `.update`.
 
