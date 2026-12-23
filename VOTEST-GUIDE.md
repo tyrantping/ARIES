@@ -1,4 +1,4 @@
-# 👁️ ARIES 1.0.27 VOTEST — test only, removable
+# 👁️ ARIES 1.0.28 VOTEST — test only, removable
 
 Official Baileys 7.2.4 only. No fork, no identity spoofing, no placeholder
 resend tricks. Everything else is exactly 1.0.26 FULL.
@@ -18,11 +18,22 @@ resend tricks. Everything else is exactly 1.0.26 FULL.
 - `.voauto on` / `.voauto off`
 - `.vodiag` — seen / delivered / withheld / forwarded / failed counts
 
-## Test steps
+## What 1.0.28 fixes (from the 17:40 live result)
+- The "you replied/reacted" DM was the OLD reply trigger, not the new
+  arrival watcher — reply attempts now count separately in .vodiag.
+- View-once nested inside ephemeralMessage (disappearing-messages
+  chats) was invisible to the arrival watcher; now unwrapped.
+- Running .vv used to wipe all .vodiag counters; fixed.
+
+## Test steps (exact)
 1. Deploy this zip on ARIES (session carries over). Send `.voauto status`.
-2. From another number, DM the bot number a view-once photo.
-3. Watch your owner DM: either the forwarded photo, or the withheld notice.
-4. Send `.vodiag` and screenshot it.
+2. AFTER the bot is back online, from another number DM the bot number
+   a FRESH view-once photo. Do NOT reply to it or react first.
+3. Wait ~10 seconds. Watch your owner DM: either the forwarded photo,
+   or the withheld notice ("open it on your phone").
+4. Send `.vodiag` and screenshot it. Seen should be 1.
+   (A view-once that arrived before this boot/deploy can never count —
+   counters are in-memory and start at zero every restart.)
 5. Optional: view-once video and voice note the same way.
 
 ## Remove it / return to main

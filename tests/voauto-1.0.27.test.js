@@ -1,5 +1,5 @@
 'use strict';
-/** ARIES 1.0.27 VOTEST: official-Baileys view-once auto-forward (DM only). */
+/** ARIES 1.0.28 VOTEST: official-Baileys view-once auto-forward (DM only). */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vo = require('../lib/voAutoTest');
@@ -106,4 +106,40 @@ test('download failure fails soft with one owner DM and failed count', async () 
   assert.equal(await vo.handleArrival(sock, msg('viewOnceMessageV2', deliveredImg), deps), 'failed');
   assert.equal(sent.length, 1); assert.match(sent[0].c.text, /download failed/i);
   assert.equal(vo.counts.failed, 1); assert.equal(vo.counts.delivered, 1);
+});
+
+test('1.0.28: ephemeral-wrapped view-once in @lid DM counts as withheld arrival', async () => {
+  vo._resetForTests();
+  const sent = [];
+  const sock = { downloadMediaMessage: async () => { throw new Error('must not download withheld'); },
+    sendMessage: async (jid, c) => { sent.push({ jid, c }); } };
+  const m = { key: { remoteJid: '241695593607295@lid', id: 'vo-eph-1', fromMe: false },
+    messageStubParameters: ['view_once_unavailable'],
+    message: { ephemeralMessage: { message: { viewOnceMessageV2: { message: { imageMessage: { mimetype: 'image/jpeg' } } } } } } };
+  assert.equal(vo.extract(m).type, 'image');
+  assert.equal(await vo.handleArrival(sock, m, { config: { OWNER_NUMBER: '' }, db: stubDb() }), 'withheld');
+  assert.equal(vo.counts.seen, 1); assert.equal(vo.counts.withheld, 1);
+  assert.equal(sent.length, 1); assert.match(sent[0].c.text, /LID 241695593607295/);
+});
+
+test('1.0.28: bare viewOnce-flagged media extracts; ordinary photo does not', () => {
+  assert.equal(vo.extract({ message: { imageMessage: { viewOnce: true, mimetype: 'image/jpeg' } } }).type, 'image');
+  assert.equal(vo.extract({ message: { imageMessage: { mimetype: 'image/jpeg' } } }), null);
+  const trig = require('../lib/viewonceTrigger');
+  assert.equal(trig.extractViewOnce({ message: { ephemeralMessage: { message: { viewOnceMessageV2: { message: { videoMessage: {} } } } } } }).type, 'video');
+  assert.equal(trig.extractViewOnce({ message: { imageMessage: {} } }), null);
+});
+
+test('1.0.28: getNotifiedOutcome (.vv path) no longer wipes counters; reply attempts counted separately', async () => {
+  vo._resetForTests();
+  const sock = { downloadMediaMessage: async () => Buffer.from('x'), sendMessage: async () => {} };
+  const m = msg('viewOnceMessageV2', { imageMessage: {} }, { stub: ['view_once_unavailable'] });
+  assert.equal(await vo.handleArrival(sock, m, { config: { OWNER_NUMBER: '' }, db: stubDb() }), 'withheld');
+  const trig = require('../lib/viewonceTrigger');
+  trig.getNotifiedOutcome('vo-1');
+  assert.equal(vo.counts.seen, 1); assert.equal(vo.counts.withheld, 1);
+  vo.noteReplyAttempt(PEER, 'reply-attempt');
+  assert.equal(vo.counts.replyAttempts, 1); assert.equal(vo.counts.seen, 1);
+  assert.match(vo.diagText(stubDb()), /Reply\/react attempts \(separate from arrivals\): 1/);
+  assert.match(vo.diagText(stubDb()), /1\.0\.28 TEST/);
 });

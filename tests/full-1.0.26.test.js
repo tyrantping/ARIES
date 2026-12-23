@@ -69,8 +69,8 @@ const quoted = (message) => ({ stanzaId: 'TARGET1', participant: '254700000002@s
 
 test('upgrade: exactly 7.2.4 everywhere, no buttonsMessage, no canonicalUrl, voip loads', () => {
   const pkg = require('../package.json'); const lock = require('../package-lock.json');
-  assert.equal(pkg.version, '1.0.27');
-  assert.equal(lock.version, '1.0.27'); assert.equal(lock.packages[''].version, '1.0.27');
+  assert.equal(pkg.version, '1.0.28');
+  assert.equal(lock.version, '1.0.28'); assert.equal(lock.packages[''].version, '1.0.28');
   assert.equal(pkg.dependencies['@whiskeysockets/baileys'], '7.2.4');
   assert.equal(require('@whiskeysockets/baileys/package.json').version, '7.2.4');
   assert.ok(Object.values(lock.packages).every((p) => !/git\+|github:/.test(p.resolved || '')));
@@ -93,7 +93,7 @@ test('registration: 33 lab + 3 ai, owner only, no loader errors/duplicates', () 
   const loader = require('../lib/pluginLoader'); loader.load();
   assert.deepEqual(loader.getErrors(), []);
   for (const c of [...full.commands, ...ai.commands, 'translate', 'schedule']) assert.ok(loader.getCommand(c), c);
-  assert.equal(loader.listCommands().length, 164); // 162 + .voauto/.vodiag (1.0.27 VOTEST)
+  assert.equal(loader.listCommands().length, 164); // 162 + .voauto/.vodiag (1.0.28 VOTEST)
 });
 
 test('assets: real 512 WebP, PNG cover, MP4 ptv', () => {
