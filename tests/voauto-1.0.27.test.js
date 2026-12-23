@@ -141,5 +141,46 @@ test('1.0.28: getNotifiedOutcome (.vv path) no longer wipes counters; reply atte
   vo.noteReplyAttempt(PEER, 'reply-attempt');
   assert.equal(vo.counts.replyAttempts, 1); assert.equal(vo.counts.seen, 1);
   assert.match(vo.diagText(stubDb()), /Reply\/react attempts \(separate from arrivals\): 1/);
-  assert.match(vo.diagText(stubDb()), /1\.0\.28 TEST/);
+  assert.match(vo.diagText(stubDb()), /1\.0\.29 TEST/);
+});
+
+test('1.0.29: stub-only withheld view-once (no message body, key.isViewOnce) counts Seen+Withheld via upsertViewOnce', async () => {
+  vo._resetForTests();
+  const sent = [];
+  const sock = { downloadMediaMessage: async () => { throw new Error('must not download withheld'); },
+    sendMessage: async (jid, c) => { sent.push({ jid, c }); } };
+  // Exact Baileys 7.2.4 shape for <unavailable type="view_once">: no
+  // message body, no stubType, only key.isViewOnce=true.
+  const m = { key: { remoteJid: '241695593607295@lid', id: 'vo-stub-1', fromMe: false, isViewOnce: true } };
+  assert.equal(vo.isStubOnlyViewOnce(m), true);
+  assert.equal(vo.extract(m).stubOnly, true);
+  assert.equal(vo.classify(m, vo.extract(m)), 'withheld');
+  const trig = require('../lib/viewonceTrigger');
+  await trig.upsertViewOnce(sock, m, { config: { OWNER_NUMBER: '', PREFIX: '.' }, db: stubDb() });
+  assert.equal(vo.counts.seen, 1); assert.equal(vo.counts.withheld, 1);
+  assert.equal(vo.counts.rawDms, 1);
+  assert.equal(sent.length, 1); assert.equal(sent[0].jid, OWNER);
+  assert.match(sent[0].c.text, /open it on your phone/i);
+  // Duplicate arrival: no second DM.
+  await trig.upsertViewOnce(sock, m, { config: { OWNER_NUMBER: '', PREFIX: '.' }, db: stubDb() });
+  assert.equal(sent.length, 1); assert.equal(vo.counts.duplicates, 1);
+  // Raw capture shows shape only.
+  const diag = vo.diagText(stubDb());
+  assert.match(diag, /Raw DMs seen this boot: 2/);
+  assert.match(diag, /lid fromMe=0 isViewOnce=1 keys=\[\(no message body\)\]/);
+});
+
+test('1.0.29: raw capture records DM shapes, redacts stub error text, ignores groups; ordinary no-body stub is not view-once', async () => {
+  vo._resetForTests();
+  vo.observeRaw({ key: { remoteJid: PEER, id: 'a', fromMe: false }, message: { conversation: 'secret text' } });
+  vo.observeRaw({ key: { remoteJid: '123@g.us', id: 'b', fromMe: false }, message: { conversation: 'group' } });
+  vo.observeRaw({ key: { remoteJid: PEER, id: 'c', fromMe: true }, messageStubType: 2,
+    messageStubParameters: ['some decrypt error with spaces'] });
+  assert.equal(vo.counts.rawDms, 2);
+  const diag = vo.diagText(stubDb());
+  assert.match(diag, /pn fromMe=0 keys=\[conversation\]/);
+  assert.match(diag, /stubType=CIPHERTEXT stubParams=\[\(redacted\)\]/);
+  assert.doesNotMatch(diag, /secret text|decrypt error/);
+  assert.equal(vo.isStubOnlyViewOnce({ key: { remoteJid: PEER, id: 'c', fromMe: false }, messageStubType: 2, messageStubParameters: ['boom'] }), false);
+  assert.equal(vo.extract({ key: { remoteJid: PEER, id: 'd' }, messageStubParameters: ['view_once_unavailable_fanout'] }).stubOnly, true);
 });

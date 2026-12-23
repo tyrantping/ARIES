@@ -1,4 +1,4 @@
-# 👁️ ARIES 1.0.28 VOTEST — test only, removable
+# 👁️ ARIES 1.0.29 VOTEST — test only, removable
 
 Official Baileys 7.2.4 only. No fork, no identity spoofing, no placeholder
 resend tricks. Everything else is exactly 1.0.26 FULL.
@@ -18,6 +18,17 @@ resend tricks. Everything else is exactly 1.0.26 FULL.
 - `.voauto on` / `.voauto off`
 - `.vodiag` — seen / delivered / withheld / forwarded / failed counts
 
+## What 1.0.29 fixes (Seen: 0 again on 1.0.28 — root cause found)
+- A view-once WhatsApp withholds from this linked device arrives with
+  NO message body at all — Baileys 7.2.4 sets only `key.isViewOnce=true`
+  (`<unavailable type="view_once">`, no encrypted payload). 1.0.27/1.0.28
+  required a message body, so a withheld view-once could never count.
+  1.0.29 recognises that stub-only shape: Seen + Withheld + one
+  "open it on your phone" DM.
+- `.vodiag` now also shows Raw DMs seen + last 10 raw DM arrival shapes
+  (jid type, fromMe, message keys, wrapper/stub names — no content,
+  captions, keys or media), so any future miss is visible in one screenshot.
+
 ## What 1.0.28 fixes (from the 17:40 live result)
 - The "you replied/reacted" DM was the OLD reply trigger, not the new
   arrival watcher — reply attempts now count separately in .vodiag.
@@ -31,7 +42,8 @@ resend tricks. Everything else is exactly 1.0.26 FULL.
    a FRESH view-once photo. Do NOT reply to it or react first.
 3. Wait ~10 seconds. Watch your owner DM: either the forwarded photo,
    or the withheld notice ("open it on your phone").
-4. Send `.vodiag` and screenshot it. Seen should be 1.
+4. Send `.vodiag` and screenshot ALL of it, including Raw DM arrivals.
+   Seen should be 1 (Withheld 1 if WhatsApp withheld it).
    (A view-once that arrived before this boot/deploy can never count —
    counters are in-memory and start at zero every restart.)
 5. Optional: view-once video and voice note the same way.

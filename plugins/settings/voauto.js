@@ -1,9 +1,9 @@
 'use strict';
-/** ARIES 1.0.28 VOTEST — owner-only .voauto on|off|status, .vodiag. TEST ONLY. */
+/** ARIES 1.0.29 VOTEST — owner-only .voauto on|off|status, .vodiag. TEST ONLY. */
 const voAuto = require('../../lib/voAutoTest');
 module.exports = {
   name: 'voauto', category: 'settings', commands: ['voauto', 'vodiag'], ownerOnly: true,
-  description: 'Owner only (1.0.28 test). View-once auto-forward on DM arrival: .voauto on|off|status, .vodiag counts. Official Baileys only; withheld media is reported, never faked.',
+  description: 'Owner only (1.0.29 test). View-once auto-forward on DM arrival: .voauto on|off|status, .vodiag counts. Official Baileys only; withheld media is reported, never faked.',
   execute: async (ctx) => {
     try {
       if ((ctx.command || '') === 'vodiag') return ctx.reply(voAuto.diagText(ctx.db));
